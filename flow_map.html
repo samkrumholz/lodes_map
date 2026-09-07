@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Baltimore Metro Commute Flows</title>
+  <meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+  <link  href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, Arial, sans-serif; background: #1a1a2e; }
+    #map { position: absolute; top: 0; bottom: 0; width: 100%; }
+
+    /* ── Panel shell ── */
+    #panel {
+      position: absolute; top: 10px; left: 10px; z-index: 10;
+      background: rgba(255,255,255,0.97);
+      border-radius: 7px;
+      box-shadow: 0 3px 14px rgba(0,0,0,0.22);
+      width: 280px;
+      overflow: hidden;
+      max-height: calc(100vh - 20px);
+      overflow-y: auto;
+    }
+    #panel-header { padding: 13px 15px 11px; border-bottom: 1px solid #e5e7eb; }
+    #panel-header h2 { margin: 0 0 3px; font-size: 14px; font-weight: 700; color: #111; }
+    #panel-header p { margin: 0; font-size: 11px; color: #6b7280; line-height: 1.4; }
+
+    .section { padding: 11px 15px; border-bottom: 1px solid #e5e7eb; }
+    .section-label {
+      font-size: 10px; font-weight: 700; color: #9ca3af;
+      text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 7px;
+    }
+    details.section > summary.section-label { cursor: pointer; margin-bottom: 0; list-style: none; }
+    details.section > summary.section-label::-webkit-details-marker { display: none; }
+    details.section > summary.section-label::before { content: '▸ '; }
+    details.section[open] > summary.section-label::before { content: '▾ '; }
+    details.section[open] > summary.section-label { margin-bottom: 7px; }
+
+    /* Reference boundaries toggle */
+    .bnd-row { font-size: 11.5px; color: #374151; margin-bottom: 4px; }
+    .bnd-row label { cursor: pointer; display: flex; align-items: center; gap: 6px; }
+    .bnd-row input[type=checkbox] { margin: 0; accent-color: #2563eb; }
+    #bnd-loading { font-size: 10px; color: #9ca3af; margin-top: 2px; }
+
+    /* Year slider */
+    #year-row { display: flex; align-items: center; gap: 8px; padding: 8px 15px 10px; border-top: 1px solid #e5e7eb; border-bottom: 1px solid #e5e7eb; background: #f9fafb; }
+    #year-row label { font-size: 10px; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+    #year-slider { flex: 1; cursor: pointer; accent-color: #2563eb; }
+    #year-label { font-size: 13px; font-weight: 700; color: #1d4ed8; min-width: 34px; text-align: right; }
+    #year-loading { font-size: 10px; color: #9ca3af; display: none; padding: 0 15px 8px; background: #f9fafb; text-align: center; }
+
+    #panel-hint { padding: 13px 15px; font-size: 12px; color: #6b7280; line-height: 1.55; }
+    #panel-hint strong { color: #374151; }
+    #panel-info { display: none; padding: 12px 15px 14px; }
+    #panel-info .from-label {
+      font-size: 10px; font-weight: 700; color: #9ca3af;
+      text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 3px;
+    }
+    #panel-info .tract-name { font-size: 13px; font-weight: 600; color: #111; line-height: 1.35; margin-bottom: 10px; }
+    .stat-row {
+      display: flex; justify-content: space-between; align-items: baseline;
+      padding: 4px 0; border-bottom: 1px solid #f3f4f6; font-size: 12px;
+    }
+    .stat-row:last-of-type { border-bottom: none; }
+    .stat-label { color: #6b7280; }
+    .stat-val { font-weight: 600; color: #111; }
+    .stat-val.self { color: #b45309; }
+    .dest-title { margin: 11px 0 6px; font-size: 10px; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em; }
+    .dest-row { display: flex; align-items: center; gap: 7px; padding: 4px 0; font-size: 11.5px; color: #374151; border-bottom: 1px solid #f9fafb; }
+    .dest-row:last-child { border-bottom: none; }
+    .dest-row-note { font-size: 10.5px; color: #9ca3af; padding: 4px 0 2px; border-top: 1px solid #f3f4f6; line-height: 1.4; }
+    .dest-swatch { width: 11px; height: 11px; border-radius: 2px; flex-shrink: 0; }
+    .dest-name { flex: 1; line-height: 1.3; }
+    .dest-n { font-weight: 600; color: #1d4ed8; white-space: nowrap; }
+    .dest-self { color: #b45309; }
+    .tri-row { padding: 6px 0; border-bottom: 1px solid #f9fafb; font-size: 11.5px; }
+    .tri-row:last-child { border-bottom: none; }
+    .tri-row .tri-name { font-weight: 600; color: #374151; line-height: 1.3; }
+    .tri-row .tri-addr { color: #9ca3af; font-size: 10.5px; margin-top: 1px; }
+    .tri-row .tri-meta { margin-top: 3px; display: flex; align-items: center; gap: 6px; }
+    .tri-badge { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; padding: 1px 6px; border-radius: 3px; }
+    .tri-badge.closed { background: #fee2e2; color: #b91c1c; }
+    .tri-badge.closing { background: #ffedd5; color: #c2410c; }
+    .tri-badge.opening { background: #dcfce7; color: #15803d; }
+    .tri-badge.active { background: #f3f4f6; color: #6b7280; }
+    .tri-years { color: #9ca3af; font-size: 10.5px; }
+    #panel-info .reset-btn {
+      display: block; width: 100%; margin-top: 13px; padding: 6px 0; font-size: 11px; color: #6b7280;
+      background: #f3f4f6; border: none; border-radius: 4px; cursor: pointer; text-align: center;
+    }
+    #panel-info .reset-btn:hover { background: #e5e7eb; color: #374151; }
+
+    /* ── Legend ── */
+    #legend {
+      position: absolute; bottom: 28px; right: 10px; z-index: 10;
+      background: rgba(255,255,255,0.97);
+      padding: 6px 8px 7px; border-radius: 5px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.18);
+      min-width: 155px;
+      font-size: 92%;
+    }
+    #legend h4 { margin: 0 0 4px; font-size: 9.5px; font-weight: 700; color: #374151; text-transform: uppercase; letter-spacing: 0.03em; }
+    .leg-strip { display: flex; height: 8px; border-radius: 2px; overflow: hidden; margin-bottom: 2px; }
+    .leg-strip span { flex: 1; }
+    .leg-ticks { display: flex; justify-content: space-between; font-size: 7.5px; color: #9ca3af; }
+    .leg-note { margin-top: 4px; font-size: 8px; color: #9ca3af; line-height: 1.3; }
+    #leg-caveat {
+      margin-top: 5px; padding-top: 5px; border-top: 1px solid #e5e7eb;
+      font-size: 8px; color: #9ca3af; line-height: 1.3; font-style: italic;
+    }
+    .leg-sel { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 9.5px; color: #374151; }
+    .leg-sel-swatch { width: 13px; height: 7px; background: #f97316; border-radius: 2px; }
+    .leg-mode { display: flex; gap: 3px; margin-top: 5px; padding-top: 5px; border-top: 1px solid #e5e7eb; }
+    .leg-mode-btn {
+      flex: 1; text-align: center; cursor: pointer; font-size: 8.5px; padding: 3px 4px; border-radius: 3px;
+      border: 1px solid #d1d5db; color: #6b7280; background: #f9fafb; user-select: none;
+    }
+    .leg-mode-btn input[type=radio] { display: none; }
+    .leg-mode-btn.active { background: #1d4ed8; color: #fff; border-color: #1d4ed8; font-weight: 600; }
+    .leg-options { display: flex; flex-direction: column; gap: 3px; margin-top: 5px; padding-top: 5px; border-top: 1px solid #e5e7eb; font-size: 9.5px; color: #374151; }
+    .leg-options label { cursor: pointer; display: flex; align-items: center; gap: 4px; }
+    .leg-options input[type=checkbox] { margin: 0; accent-color: #2563eb; }
+
+    /* ── Tooltip ── */
+    #tooltip {
+      position: absolute; z-index: 20; pointer-events: none; display: none;
+      background: rgba(15,23,42,0.9); color: #e2e8f0;
+      padding: 7px 11px; border-radius: 5px;
+      font-size: 11.5px; line-height: 1.55; max-width: 240px;
+    }
+    #tooltip strong { font-size: 12px; color: #f1f5f9; }
+    #tooltip .tt-cnt { color: #93c5fd; font-weight: 600; }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <div id="panel-header">
+    <h2>Baltimore Metro Commute Flows</h2>
+    <p>LODES — where residents work, by census tract</p>
+  </div>
+
+  <details class="section" id="boundaries-section">
+    <summary class="section-label">Reference boundaries</summary>
+    <div class="bnd-row"><label><input type="checkbox" id="toggle-county-lines"> County lines</label></div>
+    <div class="bnd-row"><label><input type="checkbox" id="toggle-place-lines"> Municipal boundaries (cities/towns)</label></div>
+    <div class="bnd-row"><label><input type="checkbox" id="toggle-metro-lines" checked> Metro (CBSA) boundaries</label></div>
+    <div id="bnd-loading" style="display:none">Loading…</div>
+  </details>
+
+  <div id="year-row">
+    <label>Year</label>
+    <input type="range" id="year-slider" min="2002" max="2023" value="2023">
+    <span id="year-label">2023</span>
+  </div>
+  <div id="year-loading">Loading…</div>
+  <div id="panel-hint">
+    <span id="hint-loading" style="color:#6b7280">Loading map…</span>
+    <span id="hint-ready" style="display:none"><strong>Click any census tract</strong> to see where its residents commute. Toggle "Where workers live" to reverse the view. Darker blue = more commuters.</span>
+  </div>
+  <div id="panel-info">
+    <div class="from-label" id="panel-direction-label">Commutes from</div>
+    <div class="tract-name" id="info-name">—</div>
+    <div class="stat-row">
+      <span class="stat-label" id="label-total">Total commuters</span>
+      <span class="stat-val" id="info-total">—</span>
+    </div>
+    <div class="stat-row">
+      <span class="stat-label">Destination tracts</span>
+      <span class="stat-val" id="info-ndest">—</span>
+    </div>
+    <div class="stat-row" id="row-self" style="display:none">
+      <span class="stat-label">Live &amp; work same tract</span>
+      <span class="stat-val self" id="info-self">—</span>
+    </div>
+    <div class="dest-title">Top destinations</div>
+    <div id="dest-list"></div>
+    <div id="tri-section" style="display:none">
+      <div class="dest-title">Industrial facilities (TRI)</div>
+      <div id="tri-list"></div>
+      <div class="dest-row-note">EPA Toxics Release Inventory, large chemical-release facilities only. "Closed" = EPA's own flag; open/close years are inferred from reporting gaps and are candidates, not confirmed events.</div>
+    </div>
+    <button class="reset-btn" id="reset-btn">Clear selection</button>
+  </div>
+</div>
+
+<!-- ══════════ LEGEND ══════════ -->
+<div id="legend">
+  <h4 id="leg-title-flow">Commuters to tract</h4>
+  <div style="display:flex; gap:9px; margin-bottom:4px; font-size:9.5px; color:#374151;">
+    <label style="cursor:pointer"><input type="radio" name="view" value="count" checked style="margin-right:2px">Count</label>
+    <label style="cursor:pointer"><input type="radio" name="view" value="pct" style="margin-right:2px">% of total</label>
+  </div>
+  <div class="leg-strip">
+    <span style="background:#e2e8f0"></span>
+    <span style="background:#dbeafe"></span>
+    <span style="background:#93c5fd"></span>
+    <span style="background:#60a5fa"></span>
+    <span style="background:#3b82f6"></span>
+    <span style="background:#2563eb"></span>
+    <span style="background:#1d4ed8"></span>
+  </div>
+  <div class="leg-ticks" id="leg-ticks-flow">
+    <span>0</span><span>1</span><span>5</span><span>15</span>
+    <span>35</span><span>75</span><span>150+</span>
+  </div>
+  <div class="leg-sel">
+    <div class="leg-sel-swatch"></div>
+    <span id="leg-sel-label">Selected home tract</span>
+  </div>
+  <div class="leg-mode">
+    <label class="leg-mode-btn" id="btn-home">
+      <input type="radio" name="odmode" value="home" checked> Where they work
+    </label>
+    <label class="leg-mode-btn" id="btn-work">
+      <input type="radio" name="odmode" value="work"> Where workers live
+    </label>
+  </div>
+  <div class="leg-options">
+    <label><input type="checkbox" id="toggle-small"> Show 1–2 commuter flows</label>
+    <label id="pct-mapped-label" style="opacity:0.4; pointer-events:none">
+      <input type="checkbox" id="toggle-pct-mapped"> % of mapped flows only
+    </label>
+  </div>
+  <div class="leg-note" id="leg-note-flow">LODES 2023 · incl. out-of-state destinations</div>
+  <div id="leg-caveat">LODES is job-based, not trip-based: it has no travel or telework data. A worker is counted as commuting to their job's address whether they go in 5 days a week or work from home full time.</div>
+</div>
+
+<div id="tooltip"></div>
+
+<script>
+// ══════════════════════════════════════════════════════════════════════════
+// Map + reference boundaries
+// ══════════════════════════════════════════════════════════════════════════
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+  center: [-76.9, 39.2],
+  zoom: 9.0
+});
+map.addControl(new maplibregl.NavigationControl(), 'top-right');
+
+const tooltip = document.getElementById('tooltip');
+
+let countyLinesLoaded = false, placeLinesLoaded = false, metroLinesLoaded = false;
+
+function raiseBoundaryLayers() {
+  if (map.getLayer('county-lines')) map.moveLayer('county-lines');
+  if (map.getLayer('place-lines')) map.moveLayer('place-lines');
+  if (map.getLayer('metro-lines')) map.moveLayer('metro-lines');
+}
+
+async function setCountyLinesVisible(visible) {
+  if (!visible) {
+    if (map.getLayer('county-lines')) map.setLayoutProperty('county-lines', 'visibility', 'none');
+    return;
+  }
+  if (countyLinesLoaded) {
+    map.setLayoutProperty('county-lines', 'visibility', 'visible');
+    raiseBoundaryLayers();
+    return;
+  }
+  countyLinesLoaded = true;
+  document.getElementById('bnd-loading').textContent = 'Loading county lines…';
+  document.getElementById('bnd-loading').style.display = 'block';
+  const data = await fetch('data/national/county_boundaries.geojson').then(r => r.json());
+  map.addSource('counties', { type: 'geojson', data });
+  map.addLayer({ id: 'county-lines', type: 'line', source: 'counties',
+    paint: { 'line-color': '#78716c', 'line-width': 0.9, 'line-opacity': 0.65 } });
+  document.getElementById('bnd-loading').style.display = 'none';
+  raiseBoundaryLayers();
+}
+
+async function setPlaceLinesVisible(visible) {
+  if (!visible) {
+    if (map.getLayer('place-lines')) map.setLayoutProperty('place-lines', 'visibility', 'none');
+    return;
+  }
+  if (placeLinesLoaded) {
+    map.setLayoutProperty('place-lines', 'visibility', 'visible');
+    raiseBoundaryLayers();
+    return;
+  }
+  placeLinesLoaded = true;
+  document.getElementById('bnd-loading').textContent = 'Loading municipal boundaries…';
+  document.getElementById('bnd-loading').style.display = 'block';
+  const data = await fetch('data/national/place_boundaries.geojson').then(r => r.json());
+  map.addSource('places', { type: 'geojson', data });
+  map.addLayer({ id: 'place-lines', type: 'line', source: 'places',
+    paint: { 'line-color': '#c2410c', 'line-width': 0.6, 'line-opacity': 0.55, 'line-dasharray': [2, 1.5] } });
+  document.getElementById('bnd-loading').style.display = 'none';
+  raiseBoundaryLayers();
+}
+
+async function setMetroLinesVisible(visible) {
+  if (!visible) {
+    if (map.getLayer('metro-lines')) map.setLayoutProperty('metro-lines', 'visibility', 'none');
+    return;
+  }
+  if (metroLinesLoaded) {
+    map.setLayoutProperty('metro-lines', 'visibility', 'visible');
+    raiseBoundaryLayers();
+    return;
+  }
+  metroLinesLoaded = true;
+  document.getElementById('bnd-loading').textContent = 'Loading metro boundaries…';
+  document.getElementById('bnd-loading').style.display = 'block';
+  const data = await fetch('data/national/cbsa_boundaries.geojson').then(r => r.json());
+  map.addSource('metros', { type: 'geojson', data });
+  map.addLayer({ id: 'metro-lines', type: 'line', source: 'metros',
+    paint: { 'line-color': '#0d9488', 'line-width': 1.1, 'line-opacity': 0.6, 'line-dasharray': [3, 1.5] } });
+  document.getElementById('bnd-loading').style.display = 'none';
+  raiseBoundaryLayers();
+}
+
+document.getElementById('toggle-county-lines').addEventListener('change', e => setCountyLinesVisible(e.target.checked));
+document.getElementById('toggle-place-lines').addEventListener('change', e => setPlaceLinesVisible(e.target.checked));
+document.getElementById('toggle-metro-lines').addEventListener('change', e => setMetroLinesVisible(e.target.checked));
+
+let interactionsAttached = false;
+function attachInteractions() {
+  if (interactionsAttached) return;
+  interactionsAttached = true;
+  map.on('mousemove', 'tracts-fill', flowMouseMove);
+  map.on('mouseleave', 'tracts-fill', () => {
+    tooltip.style.display = 'none';
+    map.getCanvas().style.cursor = '';
+  });
+  map.on('click', 'tracts-fill', flowClick);
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// FLOW MODE (Baltimore metro commute flows, click-to-select)
+// ══════════════════════════════════════════════════════════════════════════
+let viewMode      = 'count';
+let showSmall     = false;
+let pctMappedOnly = false;
+let odMode        = 'home';
+let odData = {}, odWork = {}, tractNames = {};
+let selectedId = null, currentYear = 2023, odLoadedYear = null;
+let flowCensusData = null, flowLoaded = false;
+
+function buildFlowColor() {
+  if (viewMode === 'pct') {
+    return ['step', ['coalesce', ['feature-state', 'pct'], 0],
+      '#e2e8f0', 0.5,'#dbeafe', 2,'#93c5fd', 5,'#60a5fa', 10,'#3b82f6', 20,'#2563eb', 40,'#1d4ed8'];
+  }
+  return ['step', ['coalesce', ['feature-state', 'count'], 0],
+    '#e2e8f0', 1,'#dbeafe', 5,'#93c5fd', 15,'#60a5fa', 35,'#3b82f6', 75,'#2563eb', 150,'#1d4ed8'];
+}
+function buildFillColor() {
+  return ['case', ['boolean', ['feature-state', 'selected'], false], '#f97316', buildFlowColor()];
+}
+function buildFillOpacity() {
+  const key = viewMode === 'pct' ? 'pct' : 'count';
+  return ['case',
+    ['boolean', ['feature-state', 'selected'], false], 0.72,
+    ['>', ['coalesce', ['feature-state', key], 0], 0], 0.58,
+    0.38];
+}
+const LINE_COLOR = ['case', ['boolean', ['feature-state', 'selected'], false], '#c2410c', '#94a3b8'];
+const LINE_WIDTH = ['case', ['boolean', ['feature-state', 'selected'], false], 2.2, 0.35];
+
+const STATE_ABBR = {
+  '01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT','10':'DE',
+  '11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL','18':'IN','19':'IA',
+  '20':'KS','21':'KY','22':'LA','23':'ME','24':'MD','25':'MA','26':'MI','27':'MN',
+  '28':'MS','29':'MO','30':'MT','31':'NE','32':'NV','33':'NH','34':'NJ','35':'NM',
+  '36':'NY','37':'NC','38':'ND','39':'OH','40':'OK','41':'OR','42':'PA','44':'RI',
+  '45':'SC','46':'SD','47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA',
+  '54':'WV','55':'WI','56':'WY'
+};
+
+const yearSlider = document.getElementById('year-slider');
+const yearLabel  = document.getElementById('year-label');
+const yearLoadingEl = document.getElementById('year-loading');
+
+// TRI facility data is nationwide but split one file per state (data/tri/<ST>.json)
+// so we never preload more than the states actually clicked on. Cache per state.
+let triCache = {}, triMeta = {}, triMetaRequested = false, triRequestSeq = 0;
+
+async function loadTriState(stAbbr) {
+  if (!stAbbr) return {};
+  if (triCache[stAbbr]) return triCache[stAbbr];
+  if (!triMetaRequested) {
+    triMetaRequested = true;
+    fetch('data/tri/meta.json').then(r => r.ok ? r.json() : {}).then(d => { triMeta = d; }).catch(() => {});
+  }
+  let data = {};
+  try {
+    const r = await fetch(`data/tri/${stAbbr}.json`);
+    if (r.ok) data = await r.json();
+  } catch (e) { /* no TRI file for this state -- leave empty */ }
+  triCache[stAbbr] = data;
+  return data;
+}
+
+async function renderTriSection(geoid, sectionId, listId) {
+  const seq = ++triRequestSeq;
+  const st = STATE_ABBR[geoid.slice(0, 2)];
+  const byTract = await loadTriState(st);
+  if (seq !== triRequestSeq) return; // a newer click superseded this fetch
+  const section = document.getElementById(sectionId);
+  const facilities = byTract[geoid];
+  if (!facilities || !facilities.length) {
+    section.style.display = 'none';
+    return;
+  }
+  section.style.display = '';
+  const sorted = facilities.slice().sort((a, b) => {
+    const rank = f => f.closed_flag ? 0 : (f.candidate_closing ? 1 : (f.candidate_opening ? 2 : 3));
+    return rank(a) - rank(b) || b.last_year - a.last_year;
+  });
+  document.getElementById(listId).innerHTML = sorted.map(f => {
+    let badge = `<span class="tri-badge active">Reporting</span>`;
+    if (f.closed_flag) badge = `<span class="tri-badge closed">Closed (EPA)</span>`;
+    else if (f.candidate_closing) badge = `<span class="tri-badge closing">Possible closure</span>`;
+    else if (f.candidate_opening) badge = `<span class="tri-badge opening">Possible opening</span>`;
+    const addr = [f.street_address, f.city_name, f.state_abbr].filter(Boolean).join(', ');
+    return `<div class="tri-row">
+      <div class="tri-name">${f.facility_name}</div>
+      <div class="tri-addr">${addr}</div>
+      <div class="tri-meta">${badge}<span class="tri-years">reported ${f.first_year}–${f.last_year} (${f.n_years_reported} yrs)</span></div>
+    </div>`;
+  }).join('');
+}
+
+async function initFlowMode() {
+  if (!flowLoaded) {
+    const censusResp = await fetch('data/census_tracts.geojson');
+    flowCensusData = await censusResp.json();
+    flowCensusData.features.forEach(f => {
+      const p = f.properties;
+      const geoid = p.GEOID || '';
+      const st = STATE_ABBR[geoid.slice(0, 2)] || '';
+      const name = p.NAME || geoid;
+      tractNames[geoid] = st ? `${name} · ${st}` : name;
+    });
+    flowLoaded = true;
+  }
+  addFlowLayers();
+  document.getElementById('hint-loading').style.display = 'none';
+  document.getElementById('hint-ready').style.display = '';
+  loadYear(currentYear);
+}
+
+function addFlowLayers() {
+  map.addSource('tracts', { type: 'geojson', data: flowCensusData, promoteId: 'GEOID' });
+  map.addLayer({ id: 'tracts-fill', type: 'fill', source: 'tracts', paint: { 'fill-color': buildFillColor(), 'fill-opacity': buildFillOpacity() } });
+  map.addLayer({ id: 'tracts-line', type: 'line', source: 'tracts', paint: { 'line-color': LINE_COLOR, 'line-width': LINE_WIDTH } });
+  attachInteractions();
+  raiseBoundaryLayers();
+  if (selectedId && Object.keys(odData).length) applySelection(selectedId);
+}
+
+let yearDebounce = null;
+yearSlider.addEventListener('input', () => { yearLabel.textContent = yearSlider.value; });
+yearSlider.addEventListener('change', () => {
+  const yr = parseInt(yearSlider.value);
+  if (yr === currentYear) return;
+  if (yearDebounce) clearTimeout(yearDebounce);
+  yearDebounce = setTimeout(() => loadYear(yr), 80);
+});
+
+async function loadYear(yr) {
+  currentYear = yr;
+  if (odLoadedYear === yr) return;
+  yearLoadingEl.style.display = 'block';
+  try {
+    const [fwd, work] = await Promise.all([
+      fetch(`data/od_${yr}.json`).then(r => r.json()),
+      fetch(`data/od_work_${yr}.json`).then(r => r.json()).catch(() => ({}))
+    ]);
+    odData = fwd; odWork = work; odLoadedYear = yr;
+    document.getElementById('leg-note-flow').textContent = `LODES ${yr} · incl. out-of-state destinations`;
+    if (selectedId) applySelection(selectedId);
+  } catch(e) {
+    console.error('Failed to load year', yr, e);
+  } finally {
+    yearLoadingEl.style.display = 'none';
+  }
+}
+
+function flowMouseMove(e) {
+  const f = e.features[0];
+  const geoid = f.properties.GEOID;
+  const name  = tractNames[geoid] || geoid;
+  const activeData = odMode === 'home' ? odData : odWork;
+  const flows = selectedId && activeData[selectedId] ? activeData[selectedId] : null;
+  const cnt   = flows ? (flows[geoid] || 0) : null;
+  const totalAll  = flows ? (flows['_t'] || Object.entries(flows).filter(([k])=>k!=='_t').reduce((s,[,n])=>s+n,0)) : 0;
+  const threshold = showSmall ? 1 : 3;
+  const totalMapped = flows ? Object.entries(flows).filter(([k,n])=>k!==selectedId&&k!=='_t'&&n>=threshold).reduce((s,[,n])=>s+n,0) : 0;
+  const denom = pctMappedOnly ? totalMapped : totalAll;
+
+  let html = `<strong>${name}</strong>`;
+  if (cnt !== null && cnt > 0) {
+    if (viewMode === 'pct') {
+      const pct = denom > 0 ? (cnt / denom * 100).toFixed(1) : '0';
+      const pctLabel = odMode === 'work' ? '% of workers live here' : '% of commuters here';
+      html += `<br><span class="tt-cnt">${pct} ${pctLabel}</span>`;
+    } else {
+      const cntLabel = odMode === 'work' ? 'workers live here' : 'commuters here';
+      html += `<br><span class="tt-cnt">${cnt.toLocaleString()} ${cntLabel}</span>`;
+    }
+  } else if (selectedId === geoid) {
+    const selLabel = odMode === 'work' ? 'Selected work tract' : 'Selected home tract';
+    html += `<br><em style="color:#fb923c">${selLabel}</em>`;
+  }
+  tooltip.innerHTML = html;
+  tooltip.style.display = 'block';
+  tooltip.style.left = (e.point.x + 13) + 'px';
+  tooltip.style.top  = (e.point.y - 10) + 'px';
+  map.getCanvas().style.cursor = 'pointer';
+}
+
+function flowClick(e) {
+  const geoid = e.features[0].properties.GEOID;
+  if (geoid === selectedId) clearSelection();
+  else applySelection(geoid);
+}
+
+function applySelection(geoid) {
+  map.removeFeatureState({ source: 'tracts' });
+  selectedId = geoid;
+  map.setFeatureState({ source: 'tracts', id: geoid }, { selected: true });
+
+  const flows = (odMode === 'home' ? odData : odWork)[geoid] || {};
+  const totalAll = flows['_t'] || Object.entries(flows).filter(([k]) => k !== '_t').reduce((s, [, n]) => s + n, 0);
+
+  const threshold = showSmall ? 1 : 3;
+  const mappedEntries = Object.entries(flows).filter(([k, n]) => k !== geoid && k !== '_t' && n >= threshold);
+  const totalMapped   = mappedEntries.reduce((s, [, n]) => s + n, 0);
+  const denom = pctMappedOnly ? totalMapped : totalAll;
+
+  mappedEntries.forEach(([otherTract, n]) => {
+    const pct = denom > 0 ? (n / denom * 100) : 0;
+    map.setFeatureState({ source: 'tracts', id: otherTract }, { count: n, pct });
+  });
+
+  updatePanel(geoid, flows, totalAll, totalMapped, threshold);
+}
+
+function clearSelection() {
+  map.removeFeatureState({ source: 'tracts' });
+  selectedId = null;
+  document.getElementById('panel-hint').style.display = '';
+  document.getElementById('panel-info').style.display = 'none';
+}
+
+function updatePanel(geoid, flows, totalAll, totalMapped, threshold) {
+  document.getElementById('panel-hint').style.display = 'none';
+  document.getElementById('panel-info').style.display = 'block';
+  document.getElementById('info-name').textContent = tractNames[geoid] || geoid;
+  document.getElementById('panel-direction-label').textContent = odMode === 'work' ? 'Workers living in' : 'Commutes from';
+  document.querySelector('.dest-title') &&
+    (document.querySelector('.dest-title').textContent = odMode === 'work' ? 'Top home tracts' : 'Top destinations');
+
+  threshold = threshold || (showSmall ? 1 : 3);
+  const selfCount = flows[geoid] || 0;
+  const entries = Object.entries(flows).filter(([t, n]) => t !== geoid && t !== '_t' && n >= threshold).sort((a, b) => b[1] - a[1]);
+  if (totalAll === undefined) totalAll = flows['_t'] || entries.reduce((s, [, n]) => s + n, 0) + selfCount;
+  if (totalMapped === undefined) totalMapped = entries.reduce((s, [, n]) => s + n, 0) + selfCount;
+  const total = pctMappedOnly ? totalMapped : totalAll;
+
+  const totalNote = pctMappedOnly ? ` (showing ${totalMapped.toLocaleString()})` : '';
+  const totalLabel = odMode === 'work' ? 'Workers (MD + neighbors)' : 'Total commuters';
+  document.getElementById('label-total').textContent = totalLabel;
+  document.getElementById('info-total').textContent  = totalAll.toLocaleString() + totalNote;
+
+  const destLabel = odMode === 'work' ? 'Home tracts' : 'Destination tracts';
+  document.getElementById('info-ndest').textContent =
+    entries.length.toLocaleString() + (selfCount ? ' (+self)' : '') + ` ${destLabel.toLowerCase()}`;
+
+  const rowSelf = document.getElementById('row-self');
+  if (selfCount > 0) {
+    const selfDisplay = viewMode === 'pct'
+      ? (total > 0 ? (selfCount / total * 100).toFixed(1) + '%' : '0%')
+      : selfCount.toLocaleString();
+    document.getElementById('info-self').textContent = selfDisplay;
+    rowSelf.style.display = '';
+  } else {
+    rowSelf.style.display = 'none';
+  }
+
+  const topN = entries.slice(0, 8);
+  const sumMapped  = entries.reduce((s, [, n]) => s + n, 0);
+  const smallFlows = pctMappedOnly ? 0 : Math.max(0, totalAll - selfCount - sumMapped);
+  const smallPct   = totalAll > 0 ? (smallFlows / totalAll * 100) : 0;
+  const extraDests = entries.length - topN.length;
+
+  const swatchColorCount = n => {
+    if (n >= 150) return '#1d4ed8'; if (n >= 75) return '#2563eb';
+    if (n >= 35)  return '#3b82f6'; if (n >= 15) return '#60a5fa';
+    if (n >= 5)   return '#93c5fd'; return '#dbeafe';
+  };
+  const swatchColorPct = p => {
+    if (p >= 40) return '#1d4ed8'; if (p >= 20) return '#2563eb';
+    if (p >= 10) return '#3b82f6'; if (p >= 5)  return '#60a5fa';
+    if (p >= 2)  return '#93c5fd'; return '#dbeafe';
+  };
+
+  document.getElementById('dest-list').innerHTML = topN.map(([t, n]) => {
+    const pct = total > 0 ? (n / total * 100) : 0;
+    const color = viewMode === 'pct' ? swatchColorPct(pct) : swatchColorCount(n);
+    const label = viewMode === 'pct' ? pct.toFixed(1) + '%' : n.toLocaleString();
+    return `<div class="dest-row">
+      <div class="dest-swatch" style="background:${color}"></div>
+      <div class="dest-name">${tractNames[t] || t}</div>
+      <div class="dest-n">${label}</div>
+    </div>`;
+  }).join('') +
+    (selfCount > 0 ? `
+    <div class="dest-row">
+      <div class="dest-swatch" style="background:#fdba74"></div>
+      <div class="dest-name dest-self">Live &amp; work in this tract</div>
+      <div class="dest-n dest-self">${viewMode === 'pct' ? (selfCount/total*100).toFixed(1)+'%' : selfCount.toLocaleString()}</div>
+    </div>` : '') +
+    (extraDests > 0 ? `
+    <div class="dest-row-note">+${extraDests.toLocaleString()} more mapped destinations</div>` : '') +
+    (smallFlows > 0 ? `
+    <div class="dest-row-note">~${smallPct.toFixed(0)}% in flows of 1–2 commuters (not mapped)</div>` : '');
+
+  renderTriSection(geoid, 'tri-section', 'tri-list');
+}
+
+document.querySelectorAll('input[name="view"]').forEach(radio => {
+  radio.addEventListener('change', () => {
+    viewMode = radio.value;
+    map.setPaintProperty('tracts-fill', 'fill-color',   buildFillColor());
+    map.setPaintProperty('tracts-fill', 'fill-opacity', buildFillOpacity());
+    const COUNT_TICKS = ['0','1','5','15','35','75','150+'];
+    const PCT_TICKS   = ['0','0.5%','2%','5%','10%','20%','40%+'];
+    document.getElementById('leg-ticks-flow').innerHTML =
+      (viewMode === 'pct' ? PCT_TICKS : COUNT_TICKS).map(t => `<span>${t}</span>`).join('');
+    document.getElementById('leg-title-flow').textContent =
+      odMode === 'work'
+        ? (viewMode === 'pct' ? '% of workers from tract' : 'Workers from tract')
+        : (viewMode === 'pct' ? '% of commuters to tract' : 'Commuters to tract');
+    const pctLabel = document.getElementById('pct-mapped-label');
+    pctLabel.style.opacity       = viewMode === 'pct' ? '1' : '0.4';
+    pctLabel.style.pointerEvents = viewMode === 'pct' ? 'auto' : 'none';
+    if (viewMode !== 'pct') {
+      pctMappedOnly = false;
+      document.getElementById('toggle-pct-mapped').checked = false;
+    }
+    if (selectedId) applySelection(selectedId);
+  });
+});
+
+document.querySelectorAll('input[name="odmode"]').forEach(radio => {
+  radio.addEventListener('change', () => {
+    odMode = radio.value;
+    document.getElementById('btn-home').classList.toggle('active', odMode === 'home');
+    document.getElementById('btn-work').classList.toggle('active', odMode === 'work');
+    document.getElementById('leg-sel-label').textContent = odMode === 'work' ? 'Selected work tract' : 'Selected home tract';
+    document.getElementById('leg-title-flow').textContent =
+      odMode === 'work'
+        ? (viewMode === 'pct' ? '% of workers from tract' : 'Workers from tract')
+        : (viewMode === 'pct' ? '% of commuters to tract' : 'Commuters to tract');
+    clearSelection();
+  });
+});
+document.getElementById('btn-home').classList.add('active');
+
+document.getElementById('toggle-small').addEventListener('change', e => {
+  showSmall = e.target.checked;
+  if (selectedId) applySelection(selectedId);
+});
+document.getElementById('toggle-pct-mapped').addEventListener('change', e => {
+  pctMappedOnly = e.target.checked;
+  if (selectedId) applySelection(selectedId);
+});
+document.getElementById('reset-btn').addEventListener('click', clearSelection);
+
+// ══════════════════════════════════════════════════════════════════════════
+// Startup
+// ══════════════════════════════════════════════════════════════════════════
+function setupInitial() {
+  if (window.__flowInitDone) return;
+  window.__flowInitDone = true;
+  initFlowMode();
+  if (document.getElementById('toggle-county-lines').checked) setCountyLinesVisible(true);
+  if (document.getElementById('toggle-place-lines').checked) setPlaceLinesVisible(true);
+  if (document.getElementById('toggle-metro-lines').checked) setMetroLinesVisible(true);
+}
+map.once('load', setupInitial);
+map.once('style.load', setupInitial);
+if (map.isStyleLoaded()) setupInitial();
+</script>
+</body>
+</html>

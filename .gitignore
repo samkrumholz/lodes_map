@@ -1,0 +1,28 @@
+# Raw LODES source downloads (regenerable via 01_process_lodes.R)
+data/*_od_aux_*.csv.gz
+data/*_od_main_*.csv.gz
+data/rebuild.log
+
+# Superseded by data/national/totals_*.json
+data/tract_totals.json
+
+# Raw EPA TRI pull cache (regenerable via 06_fetch_tri.R)
+data/tri_raw/
+
+# Unrelated sub-project that happens to live in this folder
+transit_pilot/
+
+# Ad-hoc debug scripts / one-off outputs, not part of the map
+check_*.R
+tract1102_table.R
+tract1102_*.csv
+verify*.png
+boundaries_build_log.txt
+national_build.log
+national_geo.log
+tri_fetch_log.txt
+
+# Superseded standalone pages, replaced by explorer.html / flow_map.html
+index.html
+totals_map.html
+launch_totals.bat

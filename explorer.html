@@ -1,0 +1,1304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Commuters by Work Tract</title>
+  <meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+  <link  href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, Arial, sans-serif; background: #1a1a2e; }
+    #map { position: absolute; top: 0; bottom: 0; width: 100%; }
+
+    /* ── Panel shell ── */
+    #panel {
+      position: absolute; top: 10px; left: 10px; z-index: 10;
+      background: rgba(255,255,255,0.97);
+      border-radius: 7px;
+      box-shadow: 0 3px 14px rgba(0,0,0,0.22);
+      width: 280px;
+      overflow: hidden;
+      max-height: calc(100vh - 20px);
+      overflow-y: auto;
+    }
+    #panel-header { padding: 13px 15px 11px; border-bottom: 1px solid #e5e7eb; }
+    #panel-header h2 { margin: 0 0 3px; font-size: 14px; font-weight: 700; color: #111; }
+    #panel-header p { margin: 0; font-size: 11px; color: #6b7280; line-height: 1.4; }
+
+    .section { padding: 11px 15px; border-bottom: 1px solid #e5e7eb; }
+    .section-label {
+      font-size: 10px; font-weight: 700; color: #9ca3af;
+      text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 7px;
+    }
+    details.section > summary.section-label { cursor: pointer; margin-bottom: 0; list-style: none; }
+    details.section > summary.section-label::-webkit-details-marker { display: none; }
+    details.section > summary.section-label::before { content: '▸ '; }
+    details.section[open] > summary.section-label::before { content: '▾ '; }
+    details.section[open] > summary.section-label { margin-bottom: 9px; }
+    .subsection { margin-bottom: 13px; }
+    .subsection:last-child { margin-bottom: 0; }
+    .subsection-label {
+      font-size: 9.5px; font-weight: 700; color: #9ca3af;
+      text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px;
+    }
+
+    /* Two-way/three-way toggle rows (mode, industry n/a, federal, metric) */
+    .mode-row { display: flex; gap: 4px; }
+    .mode-btn {
+      flex: 1; text-align: center; cursor: pointer;
+      font-size: 11px; padding: 6px 4px; border-radius: 4px;
+      border: 1px solid #d1d5db; color: #6b7280; background: #f9fafb;
+      user-select: none;
+    }
+    .mode-btn.active { background: #1d4ed8; color: #fff; border-color: #1d4ed8; font-weight: 600; }
+    .mode-btn input { display: none; }
+
+    /* Reference boundaries toggle */
+    .bnd-row { font-size: 11.5px; color: #374151; margin-bottom: 4px; }
+    .bnd-row label { cursor: pointer; display: flex; align-items: center; gap: 6px; }
+    .bnd-row input[type=checkbox] { margin: 0; accent-color: #2563eb; }
+    #bnd-loading { font-size: 10px; color: #9ca3af; margin-top: 2px; }
+
+    /* Industry toggle */
+    .ind-row { display: flex; flex-direction: column; gap: 4px; }
+    .ind-btn {
+      cursor: pointer; font-size: 11.5px; padding: 5px 8px; border-radius: 4px;
+      border: 1px solid #d1d5db; color: #374151; background: #f9fafb;
+      user-select: none; display: flex; align-items: center; gap: 6px;
+    }
+    .ind-btn.active { background: #eef2ff; border-color: #4338ca; color: #3730a3; font-weight: 600; }
+    .ind-btn input { display: none; }
+    .ind-swatch { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+
+    /* Year slider(s) */
+    .year-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .year-row label { font-size: 10.5px; color: #6b7280; width: 46px; flex-shrink: 0; }
+    .year-row input[type=range] { flex: 1; cursor: pointer; accent-color: #2563eb; }
+    .year-row .year-val { font-size: 12.5px; font-weight: 700; color: #1d4ed8; min-width: 32px; text-align: right; }
+
+    /* Criteria filter (compare mode) */
+    #criteria-toggle-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+    #criteria-toggle-row label { font-size: 11.5px; color: #374151; cursor: pointer; }
+    #criteria-body { display: none; }
+    .crit-row { display: flex; flex-wrap: wrap; row-gap: 3px; align-items: center; gap: 5px; margin-bottom: 6px; font-size: 11px; color: #374151; }
+    .crit-row select { font-size: 11px; padding: 2px 3px; border-radius: 3px; border: 1px solid #d1d5db; }
+    .crit-row input[type=number] { width: 60px; font-size: 11px; padding: 2px 5px; border-radius: 3px; border: 1px solid #d1d5db; }
+    .crit-label { width: 62px; flex-shrink: 0; color: #6b7280; }
+    .crit-abscheck {
+      display: flex; align-items: center; gap: 3px; font-size: 10px; color: #6b7280;
+      cursor: pointer; margin-left: 2px; white-space: nowrap;
+    }
+    #criteria-summary { font-size: 10px; color: #9ca3af; line-height: 1.4; margin-top: 4px; }
+    .fed-note-box {
+      font-size: 10.5px; line-height: 1.45; color: #92400e; background: #fffbeb;
+      border: 1px solid #fde68a; border-radius: 4px; padding: 6px 8px; margin-bottom: 8px;
+    }
+    #data-gap-wrap { padding: 0 15px; }
+    #data-gap-warning {
+      font-size: 10.5px; line-height: 1.45; color: #92400e; background: #fffbeb;
+      border: 1px solid #fde68a; border-radius: 4px; padding: 6px 8px; margin: 8px 0;
+    }
+
+    /* Color scale selector */
+    #scale-select {
+      width: 100%; font-size: 11.5px; padding: 4px 6px; border-radius: 4px; border: 1px solid #d1d5db;
+    }
+    #power-exp-row { display: none; align-items: center; gap: 8px; margin-top: 7px; }
+    #power-exp-row label { font-size: 10.5px; color: #6b7280; flex-shrink: 0; }
+    #power-exp-row input[type=range] { flex: 1; cursor: pointer; accent-color: #2563eb; }
+    #power-exp-row .exp-val { font-size: 12px; font-weight: 700; color: #1d4ed8; min-width: 26px; text-align: right; }
+    #power-exp-note { display: none; font-size: 9.5px; color: #9ca3af; line-height: 1.4; margin-top: 5px; }
+    #metric-note { display: none; font-size: 9.5px; color: #9ca3af; line-height: 1.4; margin-top: 7px; }
+    #metro-search-input {
+      width: 100%; font-size: 11.5px; padding: 4px 6px; border-radius: 4px; border: 1px solid #d1d5db;
+      margin-bottom: 5px; box-sizing: border-box;
+    }
+    #metro-filter-select {
+      width: 100%; font-size: 11.5px; padding: 4px 6px; border-radius: 4px; border: 1px solid #d1d5db;
+    }
+    #metro-filter-note { font-size: 9.5px; color: #9ca3af; line-height: 1.4; margin-top: 6px; }
+    #fed-toggle-note { font-size: 9.5px; color: #9ca3af; line-height: 1.4; margin-top: 5px; }
+
+    /* ── Click panel ── */
+    #totals-panel-hint { padding: 13px 15px; font-size: 12px; color: #6b7280; line-height: 1.55; }
+    #totals-panel-hint strong { color: #374151; }
+    #totals-panel-info { display: none; padding: 12px 15px 14px; }
+    #totals-panel-info .tract-name { font-size: 13px; font-weight: 600; color: #111; line-height: 1.35; margin-bottom: 10px; }
+    .stat-row {
+      display: flex; justify-content: space-between; align-items: baseline;
+      padding: 4px 0; border-bottom: 1px solid #f3f4f6; font-size: 12px;
+    }
+    .stat-row:last-of-type { border-bottom: none; }
+    .stat-label { color: #6b7280; }
+    .stat-val { font-weight: 600; color: #111; }
+    .dest-title { margin: 11px 0 6px; font-size: 10px; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em; }
+    .dest-row-note { font-size: 10.5px; color: #9ca3af; padding: 4px 0 2px; border-top: 1px solid #f3f4f6; line-height: 1.4; }
+    .tri-row { padding: 6px 0; border-bottom: 1px solid #f9fafb; font-size: 11.5px; }
+    .tri-row:last-child { border-bottom: none; }
+    .tri-row .tri-name { font-weight: 600; color: #374151; line-height: 1.3; }
+    .tri-row .tri-addr { color: #9ca3af; font-size: 10.5px; margin-top: 1px; }
+    .tri-row .tri-meta { margin-top: 3px; display: flex; align-items: center; gap: 6px; }
+    .tri-badge { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; padding: 1px 6px; border-radius: 3px; }
+    .tri-badge.closed { background: #fee2e2; color: #b91c1c; }
+    .tri-badge.closing { background: #ffedd5; color: #c2410c; }
+    .tri-badge.opening { background: #dcfce7; color: #15803d; }
+    .tri-badge.active { background: #f3f4f6; color: #6b7280; }
+    .tri-years { color: #9ca3af; font-size: 10.5px; }
+    #totals-panel-info .reset-btn {
+      display: block; width: 100%; margin-top: 13px; padding: 6px 0; font-size: 11px; color: #6b7280;
+      background: #f3f4f6; border: none; border-radius: 4px; cursor: pointer; text-align: center;
+    }
+    #totals-panel-info .reset-btn:hover { background: #e5e7eb; color: #374151; }
+
+    /* ── Legend ── */
+    #legend {
+      position: absolute; bottom: 28px; right: 10px; z-index: 10;
+      background: rgba(255,255,255,0.97);
+      padding: 6px 8px 7px; border-radius: 5px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.18);
+      min-width: 155px;
+      font-size: 92%;
+    }
+    #legend h4 { margin: 0 0 4px; font-size: 9.5px; font-weight: 700; color: #374151; text-transform: uppercase; letter-spacing: 0.03em; }
+    .leg-strip { display: flex; height: 8px; border-radius: 2px; overflow: hidden; margin-bottom: 2px; }
+    .leg-strip span { flex: 1; }
+    .leg-ticks { display: flex; justify-content: space-between; font-size: 7.5px; color: #9ca3af; }
+    .leg-note { margin-top: 4px; font-size: 8px; color: #9ca3af; line-height: 1.3; }
+    #leg-caveat {
+      margin-top: 5px; padding-top: 5px; border-top: 1px solid #e5e7eb;
+      font-size: 8px; color: #9ca3af; line-height: 1.3; font-style: italic;
+    }
+
+    /* ── Tooltip ── */
+    #tooltip {
+      position: absolute; z-index: 20; pointer-events: none; display: none;
+      background: rgba(15,23,42,0.9); color: #e2e8f0;
+      padding: 7px 11px; border-radius: 5px;
+      font-size: 11.5px; line-height: 1.55; max-width: 240px;
+    }
+    #tooltip strong { font-size: 12px; color: #f1f5f9; }
+    #tooltip .tt-line { color: #93c5fd; font-weight: 600; }
+    #tooltip .tt-up { color: #6ee7b7; }
+    #tooltip .tt-down { color: #fca5a5; }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <div id="panel-header">
+    <h2>Commuters by Work Tract</h2>
+    <p>LODES — total people commuting into each census tract, nationwide</p>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Mode</div>
+    <div class="mode-row">
+      <label class="mode-btn active" id="btn-single"><input type="radio" name="submode" value="single" checked>Single year</label>
+      <label class="mode-btn" id="btn-compare"><input type="radio" name="submode" value="compare">Compare two years</label>
+    </div>
+  </div>
+
+  <div class="section" id="metro-filter-section">
+    <div class="section-label">Filter to metro</div>
+    <input type="text" id="metro-search-input" placeholder="Search metros…" autocomplete="off">
+    <select id="metro-filter-select">
+      <option value="">All metros (nationwide)</option>
+    </select>
+    <div id="metro-filter-note" style="display:none">Other metros dimmed. Clear the filter (or pick "All metros") to return to the nationwide view.</div>
+  </div>
+
+  <div id="data-gap-wrap"><div id="data-gap-warning" style="display:none"></div></div>
+
+  <div class="section" id="single-controls">
+    <div class="section-label">Year</div>
+    <div class="year-row">
+      <input type="range" id="year-single" min="2002" max="2023" value="2023">
+      <span class="year-val" id="year-single-val">2023</span>
+    </div>
+    <div id="single-fed-note" class="fed-note-box" style="display:none"></div>
+  </div>
+
+  <div class="section" id="compare-controls" style="display:none">
+    <div class="section-label">Compare</div>
+    <div class="year-row">
+      <label>Year A</label>
+      <input type="range" id="year-a" min="2002" max="2023" value="2002">
+      <span class="year-val" id="year-a-val">2002</span>
+    </div>
+    <div class="year-row">
+      <label>Year B</label>
+      <input type="range" id="year-b" min="2002" max="2023" value="2023">
+      <span class="year-val" id="year-b-val">2023</span>
+    </div>
+
+    <div id="fed-warning" class="fed-note-box" style="display:none">
+      &#9888; Federal employment data not available before 2010. Part of this
+      change may reflect that data-source addition rather than real growth —
+      especially near federal employment hubs (military bases, federal agency
+      offices).
+    </div>
+
+    <div id="criteria-toggle-row">
+      <input type="checkbox" id="criteria-toggle">
+      <label for="criteria-toggle">Only fill tracts meeting criteria</label>
+    </div>
+    <div id="criteria-body">
+      <div class="crit-row">
+        <span class="crit-label">Change is</span>
+        <select id="crit-abs-dir"><option value=">">&gt;</option><option value="<">&lt;</option></select>
+        <input type="number" id="crit-abs-val" value="50" step="1">
+        <span>commuters</span>
+        <label class="crit-abscheck"><input type="checkbox" id="crit-abs-absval"> |x| (either direction)</label>
+      </div>
+      <div class="crit-row" id="crit-logic-row">
+        <span class="crit-label">Combine with</span>
+        <select id="crit-logic"><option value="AND">AND (both must hold)</option><option value="OR">OR (either holds)</option></select>
+      </div>
+      <div class="crit-row">
+        <span class="crit-label">Change is</span>
+        <select id="crit-pct-dir"><option value=">">&gt;</option><option value="<">&lt;</option></select>
+        <input type="number" id="crit-pct-val" value="10" step="1">
+        <span>%</span>
+        <label class="crit-abscheck"><input type="checkbox" id="crit-pct-absval"> |x| (either direction)</label>
+      </div>
+      <div id="criteria-summary"></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Industry</div>
+    <div class="ind-row" id="industry-row">
+      <label class="ind-btn active" data-ind="total"><input type="radio" name="ind" value="total" checked>
+        <span class="ind-swatch" style="background:#1d4ed8"></span> All industries</label>
+      <label class="ind-btn" data-ind="SI01"><input type="radio" name="ind" value="SI01">
+        <span class="ind-swatch" style="background:#b45309"></span> Goods producing</label>
+      <label class="ind-btn" data-ind="SI02"><input type="radio" name="ind" value="SI02">
+        <span class="ind-swatch" style="background:#047857"></span> Trade / transport / utilities</label>
+      <label class="ind-btn" data-ind="SI03"><input type="radio" name="ind" value="SI03">
+        <span class="ind-swatch" style="background:#6d28d9"></span> All other services</label>
+    </div>
+  </div>
+
+  <div class="section" id="fed-toggle-section">
+    <div class="section-label">Federal jobs (JT04)</div>
+    <div class="mode-row">
+      <label class="mode-btn active" id="btn-fed-all"><input type="radio" name="fed" value="all" checked>All jobs</label>
+      <label class="mode-btn" id="btn-fed-exclude"><input type="radio" name="fed" value="exclude">Exclude</label>
+      <label class="mode-btn" id="btn-fed-only"><input type="radio" name="fed" value="only">Only federal</label>
+    </div>
+    <div id="fed-toggle-note">Federal employment (JT04) only enters LODES in 2010. "Exclude" drops it in every year, so pre-/post-2010 years are on the same basis. "Only federal" isolates it (computed as All minus Exclude) — pre-2010 years show no data, since JT04 didn't exist yet.</div>
+  </div>
+
+  <div class="section" id="metric-section">
+    <div class="section-label">Metric</div>
+    <div class="mode-row">
+      <label class="mode-btn active" id="btn-metric-raw"><input type="radio" name="metric" value="raw" checked>Raw count</label>
+      <label class="mode-btn" id="btn-metric-pctile"><input type="radio" name="metric" value="pctile">Metro percentile</label>
+    </div>
+    <div id="metric-note">Percentile rank of this tract's workers among all tracts in the same metro area (2020 CBSA boundaries, applied to every year). Tracts outside any metro area are gray.</div>
+  </div>
+
+  <details class="section" id="advanced-section">
+    <summary class="section-label">Advanced options</summary>
+
+    <div class="subsection" id="boundaries-section">
+      <div class="subsection-label">Reference boundaries</div>
+      <div class="bnd-row"><label><input type="checkbox" id="toggle-county-lines"> County lines</label></div>
+      <div class="bnd-row"><label><input type="checkbox" id="toggle-place-lines"> Municipal boundaries (cities/towns)</label></div>
+      <div class="bnd-row"><label><input type="checkbox" id="toggle-metro-lines" checked> Metro (CBSA) boundaries</label></div>
+      <div id="bnd-loading" style="display:none">Loading…</div>
+    </div>
+
+    <div class="subsection" id="colorscale-section">
+      <div class="subsection-label">Color scale</div>
+      <select id="scale-select">
+        <option value="quantile" selected>Quantile (default)</option>
+        <option value="linear">Linear</option>
+        <option value="log">Log</option>
+        <option value="power">Power (adjustable emphasis)</option>
+      </select>
+      <div id="power-exp-row">
+        <label>Exponent</label>
+        <input type="range" id="power-exp" min="0.2" max="4" step="0.1" value="2">
+        <span class="exp-val" id="power-exp-val">2.0</span>
+      </div>
+      <div id="power-exp-note">&gt;1 stretches high values apart (emphasizes outliers) · &lt;1 compresses them (emphasizes the middle of the distribution)</div>
+    </div>
+  </details>
+
+  <div id="totals-panel-hint">
+    <span id="totals-hint-loading" style="color:#6b7280">Loading map…</span>
+    <span id="totals-hint-ready" style="display:none"><strong>Click any census tract</strong> for its commuter total and nearby industrial facilities (TRI).</span>
+  </div>
+  <div id="totals-panel-info">
+    <div class="tract-name" id="totals-info-name">—</div>
+    <div id="totals-info-stats"></div>
+    <div id="totals-tri-section" style="display:none">
+      <div class="dest-title">Industrial facilities (TRI)</div>
+      <div id="totals-tri-list"></div>
+      <div class="dest-row-note">EPA Toxics Release Inventory, large chemical-release facilities only. "Closed" = EPA's own flag; open/close years are inferred from reporting gaps and are candidates, not confirmed events.</div>
+    </div>
+    <button class="reset-btn" id="totals-reset-btn">Clear selection</button>
+  </div>
+</div>
+
+<!-- ══════════ LEGEND ══════════ -->
+<div id="legend">
+  <h4 id="leg-title-tot">Commuters into tract, 2023</h4>
+  <div class="leg-strip" id="leg-strip-tot"></div>
+  <div class="leg-ticks" id="leg-ticks-tot"></div>
+  <div class="leg-note" id="leg-note-tot">LODES 2002-2023 &middot; JT00 + JT04 federal (2010+)</div>
+  <div id="leg-caveat">LODES is job-based, not trip-based: it has no travel or telework data. A worker is counted as commuting to their job's address whether they go in 5 days a week or work from home full time.</div>
+</div>
+
+<div id="tooltip"></div>
+
+<script>
+// ══════════════════════════════════════════════════════════════════════════
+// Map + reference boundaries
+// ══════════════════════════════════════════════════════════════════════════
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+  center: [-98.6, 39.5],
+  zoom: 3.35
+});
+map.addControl(new maplibregl.NavigationControl(), 'top-right');
+
+const tooltip = document.getElementById('tooltip');
+
+let countyLinesLoaded = false, placeLinesLoaded = false, metroLinesLoaded = false;
+
+function raiseBoundaryLayers() {
+  if (map.getLayer('county-lines')) map.moveLayer('county-lines');
+  if (map.getLayer('place-lines')) map.moveLayer('place-lines');
+  if (map.getLayer('metro-lines')) map.moveLayer('metro-lines');
+}
+
+async function setCountyLinesVisible(visible) {
+  if (!visible) {
+    if (map.getLayer('county-lines')) map.setLayoutProperty('county-lines', 'visibility', 'none');
+    return;
+  }
+  if (countyLinesLoaded) {
+    map.setLayoutProperty('county-lines', 'visibility', 'visible');
+    raiseBoundaryLayers();
+    return;
+  }
+  countyLinesLoaded = true;
+  document.getElementById('bnd-loading').textContent = 'Loading county lines…';
+  document.getElementById('bnd-loading').style.display = 'block';
+  const data = await fetch('data/national/county_boundaries.geojson').then(r => r.json());
+  map.addSource('counties', { type: 'geojson', data });
+  map.addLayer({ id: 'county-lines', type: 'line', source: 'counties',
+    paint: { 'line-color': '#78716c', 'line-width': 0.9, 'line-opacity': 0.65 } });
+  document.getElementById('bnd-loading').style.display = 'none';
+  raiseBoundaryLayers();
+}
+
+async function setPlaceLinesVisible(visible) {
+  if (!visible) {
+    if (map.getLayer('place-lines')) map.setLayoutProperty('place-lines', 'visibility', 'none');
+    return;
+  }
+  if (placeLinesLoaded) {
+    map.setLayoutProperty('place-lines', 'visibility', 'visible');
+    raiseBoundaryLayers();
+    return;
+  }
+  placeLinesLoaded = true;
+  document.getElementById('bnd-loading').textContent = 'Loading municipal boundaries…';
+  document.getElementById('bnd-loading').style.display = 'block';
+  const data = await fetch('data/national/place_boundaries.geojson').then(r => r.json());
+  map.addSource('places', { type: 'geojson', data });
+  map.addLayer({ id: 'place-lines', type: 'line', source: 'places',
+    paint: { 'line-color': '#c2410c', 'line-width': 0.6, 'line-opacity': 0.55, 'line-dasharray': [2, 1.5] } });
+  document.getElementById('bnd-loading').style.display = 'none';
+  raiseBoundaryLayers();
+}
+
+async function setMetroLinesVisible(visible) {
+  if (!visible) {
+    if (map.getLayer('metro-lines')) map.setLayoutProperty('metro-lines', 'visibility', 'none');
+    return;
+  }
+  if (metroLinesLoaded) {
+    map.setLayoutProperty('metro-lines', 'visibility', 'visible');
+    raiseBoundaryLayers();
+    return;
+  }
+  metroLinesLoaded = true;
+  document.getElementById('bnd-loading').textContent = 'Loading metro boundaries…';
+  document.getElementById('bnd-loading').style.display = 'block';
+  const data = await fetch('data/national/cbsa_boundaries.geojson').then(r => r.json());
+  map.addSource('metros', { type: 'geojson', data });
+  map.addLayer({ id: 'metro-lines', type: 'line', source: 'metros',
+    paint: { 'line-color': '#0d9488', 'line-width': 1.1, 'line-opacity': 0.6, 'line-dasharray': [3, 1.5] } });
+  document.getElementById('bnd-loading').style.display = 'none';
+  raiseBoundaryLayers();
+}
+
+document.getElementById('toggle-county-lines').addEventListener('change', e => setCountyLinesVisible(e.target.checked));
+document.getElementById('toggle-place-lines').addEventListener('change', e => setPlaceLinesVisible(e.target.checked));
+document.getElementById('toggle-metro-lines').addEventListener('change', e => setMetroLinesVisible(e.target.checked));
+
+let interactionsAttached = false;
+function attachInteractions() {
+  if (interactionsAttached) return;
+  interactionsAttached = true;
+  map.on('mousemove', 'tracts-fill', totalsMouseMove);
+  map.on('mouseleave', 'tracts-fill', () => {
+    tooltip.style.display = 'none';
+    map.getCanvas().style.cursor = '';
+  });
+  map.on('click', 'tracts-fill', totalsClick);
+}
+
+const STATE_ABBR = {
+  '01':'AL','02':'AK','04':'AZ','05':'AR','06':'CA','08':'CO','09':'CT','10':'DE',
+  '11':'DC','12':'FL','13':'GA','15':'HI','16':'ID','17':'IL','18':'IN','19':'IA',
+  '20':'KS','21':'KY','22':'LA','23':'ME','24':'MD','25':'MA','26':'MI','27':'MN',
+  '28':'MS','29':'MO','30':'MT','31':'NE','32':'NV','33':'NH','34':'NJ','35':'NM',
+  '36':'NY','37':'NC','38':'ND','39':'OH','40':'OK','41':'OR','42':'PA','44':'RI',
+  '45':'SC','46':'SD','47':'TN','48':'TX','49':'UT','50':'VT','51':'VA','53':'WA',
+  '54':'WV','55':'WI','56':'WY'
+};
+
+// TRI facility data is nationwide but split one file per state (data/tri/<ST>.json)
+// so we never preload more than the states actually clicked on. Cache per state.
+let triCache = {}, triMeta = {}, triMetaRequested = false, triRequestSeq = 0;
+
+async function loadTriState(stAbbr) {
+  if (!stAbbr) return {};
+  if (triCache[stAbbr]) return triCache[stAbbr];
+  if (!triMetaRequested) {
+    triMetaRequested = true;
+    fetch('data/tri/meta.json').then(r => r.ok ? r.json() : {}).then(d => { triMeta = d; }).catch(() => {});
+  }
+  let data = {};
+  try {
+    const r = await fetch(`data/tri/${stAbbr}.json`);
+    if (r.ok) data = await r.json();
+  } catch (e) { /* no TRI file for this state -- leave empty */ }
+  triCache[stAbbr] = data;
+  return data;
+}
+
+async function renderTriSection(geoid, sectionId, listId) {
+  const seq = ++triRequestSeq;
+  const st = STATE_ABBR[geoid.slice(0, 2)];
+  const byTract = await loadTriState(st);
+  if (seq !== triRequestSeq) return; // a newer click superseded this fetch
+  const section = document.getElementById(sectionId);
+  const facilities = byTract[geoid];
+  if (!facilities || !facilities.length) {
+    section.style.display = 'none';
+    return;
+  }
+  section.style.display = '';
+  const sorted = facilities.slice().sort((a, b) => {
+    const rank = f => f.closed_flag ? 0 : (f.candidate_closing ? 1 : (f.candidate_opening ? 2 : 3));
+    return rank(a) - rank(b) || b.last_year - a.last_year;
+  });
+  document.getElementById(listId).innerHTML = sorted.map(f => {
+    let badge = `<span class="tri-badge active">Reporting</span>`;
+    if (f.closed_flag) badge = `<span class="tri-badge closed">Closed (EPA)</span>`;
+    else if (f.candidate_closing) badge = `<span class="tri-badge closing">Possible closure</span>`;
+    else if (f.candidate_opening) badge = `<span class="tri-badge opening">Possible opening</span>`;
+    const addr = [f.street_address, f.city_name, f.state_abbr].filter(Boolean).join(', ');
+    return `<div class="tri-row">
+      <div class="tri-name">${f.facility_name}</div>
+      <div class="tri-addr">${addr}</div>
+      <div class="tri-meta">${badge}<span class="tri-years">reported ${f.first_year}–${f.last_year} (${f.n_years_reported} yrs)</span></div>
+    </div>`;
+  }).join('');
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// TOTALS (nationwide tract commuter totals, single-year + compare)
+// ══════════════════════════════════════════════════════════════════════════
+const IND_LABELS = { total: 'All industries', SI01: 'Goods producing',
+  SI02: 'Trade / transport / utilities', SI03: 'All other services' };
+const IND_COL = { SI01: 1, SI02: 2, SI03: 3 };
+
+let subMode = 'single';     // 'single' | 'compare'
+let industry = 'total';
+let yearSingle = 2023;
+let yearA = 2002, yearB = 2023;
+let criteriaOn = false;
+let colorScale = 'quantile'; // 'quantile' | 'linear' | 'log' | 'power'
+let colorExponent = 2;
+let metricMode = 'raw';     // 'raw' | 'pctile' (single-year mode only)
+
+let tractIds = [];
+let tractIndex = new Map();
+let countyNames = {};
+const yearCache = new Map();
+let curSingle = null, curA = null, curB = null;
+let natCensusData = null, totalsLoaded = false;
+let missingStateYears = {};
+
+// "Percentile within metro" -- tract-to-CBSA assignment is fixed 2020 boundaries
+// applied to every year (mirrors white_map's metro-percentile approach), lazy-
+// loaded only once the user actually switches to this metric.
+let cbsaByTract = null, cbsaNames = {}, cbsaMetaLoaded = false, cbsaMetaPromise = null;
+const pctileCache = new Map();
+let curPctile = null;
+let curMetroTotals = null; // cbsa_id -> sum of raw values, current year+industry
+let metroFilter = ''; // '' = no filter, else a cbsa_id -- applies in all submodes/metrics
+let metroFilterPopulated = false;
+
+// 'all' = JT00 + JT04 (default) · 'exclude' = JT00 only, so a user can compare
+// e.g. 2003 vs 2023 without the 2010 federal-data addition reading as real
+// growth · 'only' = JT04 alone, derived client-side as all-minus-exclude
+// (no dedicated file). Pre-2010 years are already JT00-only (JT04 doesn't
+// exist yet) -- see fetchYear/fetchPctileYear for how each mode resolves.
+let fedMode = 'all';
+
+// Rebuilds the <select> options from cbsaNames, filtered to those whose name
+// contains `query` (case-insensitive substring) -- backs the search box above
+// the dropdown. Preserves the current selection if it's still in the filtered
+// list, otherwise falls back to "All metros".
+function renderMetroFilterOptions(query) {
+  const sel = document.getElementById('metro-filter-select');
+  const prevValue = sel.value;
+  sel.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = ''; allOpt.textContent = 'All metros (nationwide)';
+  sel.appendChild(allOpt);
+  const q = (query || '').trim().toLowerCase();
+  const entries = Object.entries(cbsaNames)
+    .filter(([id, name]) => !q || name.toLowerCase().includes(q))
+    .sort((a, b) => a[1].localeCompare(b[1]));
+  const frag = document.createDocumentFragment();
+  entries.forEach(([id, name]) => {
+    const opt = document.createElement('option');
+    opt.value = id; opt.textContent = name;
+    frag.appendChild(opt);
+  });
+  sel.appendChild(frag);
+  sel.value = entries.some(([id]) => id === prevValue) ? prevValue : '';
+}
+function populateMetroFilterOptions() {
+  if (metroFilterPopulated) return;
+  metroFilterPopulated = true;
+  renderMetroFilterOptions('');
+}
+document.getElementById('metro-search-input').addEventListener('input', e => {
+  renderMetroFilterOptions(e.target.value);
+});
+document.getElementById('metro-search-input').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const sel = document.getElementById('metro-filter-select');
+  const firstReal = Array.from(sel.options).find(o => o.value !== '');
+  if (firstReal) {
+    sel.value = firstReal.value;
+    sel.dispatchEvent(new Event('change'));
+  }
+});
+document.querySelectorAll('input[name=fed]').forEach(r => r.addEventListener('change', e => {
+  fedMode = e.target.value;
+  document.getElementById('btn-fed-all').classList.toggle('active', fedMode === 'all');
+  document.getElementById('btn-fed-exclude').classList.toggle('active', fedMode === 'exclude');
+  document.getElementById('btn-fed-only').classList.toggle('active', fedMode === 'only');
+  redraw();
+}));
+function bboxOfCoords(coords, bbox) {
+  if (typeof coords[0] === 'number') {
+    if (coords[0] < bbox[0]) bbox[0] = coords[0];
+    if (coords[1] < bbox[1]) bbox[1] = coords[1];
+    if (coords[0] > bbox[2]) bbox[2] = coords[0];
+    if (coords[1] > bbox[3]) bbox[3] = coords[1];
+  } else {
+    coords.forEach(c => bboxOfCoords(c, bbox));
+  }
+}
+function fitToMetro(cbsaId) {
+  if (!natCensusData || !cbsaByTract) return;
+  const bbox = [Infinity, Infinity, -Infinity, -Infinity];
+  let found = false;
+  natCensusData.features.forEach(f => {
+    const idx = tractIndex.get(f.properties.GEOID);
+    if (idx == null || cbsaByTract[idx] !== cbsaId) return;
+    found = true;
+    bboxOfCoords(f.geometry.coordinates, bbox);
+  });
+  if (found) map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 40, duration: 800 });
+}
+document.getElementById('metro-filter-select').addEventListener('change', e => {
+  metroFilter = e.target.value;
+  document.getElementById('metro-filter-note').style.display = metroFilter ? 'block' : 'none';
+  if (metroFilter) fitToMetro(metroFilter);
+  redraw();
+});
+
+function fetchCbsaMeta() {
+  if (cbsaMetaPromise) return cbsaMetaPromise;
+  cbsaMetaPromise = Promise.all([
+    fetch('data/national/tract_cbsa.json').then(r => r.json()),
+    fetch('data/national/cbsa_names.json').then(r => r.json())
+  ]).then(([ids, names]) => { cbsaByTract = ids; cbsaNames = names; cbsaMetaLoaded = true; });
+  return cbsaMetaPromise;
+}
+// Ties-averaged percentile rank (0-100) within one array of values, matching
+// 09_build_metro_percentile.R's pctile_rank() exactly.
+function pctileRankGroup(values) {
+  const n = values.length;
+  if (n === 0) return [];
+  if (n === 1) return [50];
+  const order = values.map((v, i) => i).sort((a, b) => values[a] - values[b]);
+  const ranks = new Array(n);
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j + 1 < n && values[order[j + 1]] === values[order[i]]) j++;
+    const avgRank = ((i + 1) + (j + 1)) / 2; // 1-based, ties averaged
+    for (let k = i; k <= j; k++) ranks[order[k]] = avgRank;
+    i = j + 1;
+  }
+  return ranks.map(r => (r - 1) / (n - 1) * 100);
+}
+// No dedicated pctile file exists for federal-only -- derive it client-side
+// from the already-derived federal-only totals rows, ranking within each
+// metro (cbsaByTract), same pool rule as the R build (has-data & in-metro).
+function computeFedOnlyPercentile(fedRows) {
+  const n = fedRows.length;
+  const out = new Array(n).fill(null);
+  const groups = new Map();
+  for (let i = 0; i < n; i++) {
+    const row = fedRows[i];
+    const hasData = row && !(row[0] === 0 && row[1] === 0 && row[2] === 0 && row[3] === 0);
+    const cbsa = cbsaByTract ? cbsaByTract[i] : null;
+    if (!hasData || cbsa == null) continue;
+    if (!groups.has(cbsa)) groups.set(cbsa, []);
+    groups.get(cbsa).push(i);
+  }
+  for (const idxs of groups.values()) {
+    for (let col = 0; col < 4; col++) {
+      const ranks = pctileRankGroup(idxs.map(i => fedRows[i][col]));
+      idxs.forEach((i, k) => {
+        if (!out[i]) out[i] = [null, null, null, null];
+        out[i][col] = Math.round(ranks[k] * 10) / 10;
+      });
+    }
+  }
+  return out;
+}
+async function fetchPctileYear(year, fedMode) {
+  if (fedMode === 'only') {
+    const key = `${year}_fedonly`;
+    if (pctileCache.has(key)) return pctileCache.get(key);
+    const fedRows = await fetchYear(year, 'only');
+    const data = computeFedOnlyPercentile(fedRows);
+    pctileCache.set(key, data);
+    return data;
+  }
+  const noFed = fedMode === 'exclude';
+  const key = noFed ? `${year}_nofed` : `${year}`;
+  if (pctileCache.has(key)) return pctileCache.get(key);
+  const path = (noFed && year >= 2010) ? `data/national/pctile_nofed_${year}.json` : `data/national/pctile_${year}.json`;
+  const p = fetch(path).then(r => r.json());
+  pctileCache.set(key, p);
+  const data = await p;
+  pctileCache.set(key, data);
+  return data;
+}
+function pctRowFor(pctileData, geoid) {
+  const idx = tractIndex.get(geoid);
+  if (idx == null || !pctileData) return null;
+  return pctileData[idx] || null;
+}
+function pctValFrom(row, ind) {
+  if (!row) return null;
+  const v = ind === 'total' ? row[0] : row[IND_COL[ind]];
+  return v == null ? null : v;
+}
+function metroShareFor(geoid, ind) {
+  if (!cbsaByTract || !curMetroTotals) return null;
+  const idx = tractIndex.get(geoid);
+  const cid = idx == null ? null : cbsaByTract[idx];
+  if (cid == null) return null;
+  const total = curMetroTotals.get(cid);
+  if (!total) return null;
+  const v = valFrom(rowFor(curSingle, geoid), ind);
+  return v == null ? null : v / total * 100;
+}
+function cbsaNameFor(geoid) {
+  if (!cbsaByTract) return null;
+  const idx = tractIndex.get(geoid);
+  const id = idx == null ? null : cbsaByTract[idx];
+  return id ? (cbsaNames[id] || id) : null;
+}
+
+// State-year gaps in Census's LODES8 release (confirmed against lehd.ces.census.gov
+// directly, not a fetch bug -- e.g. Michigan's WAC files simply stop at 2021). The
+// frontend already renders an all-zero tract row as "no data" gray (rowFor()), so this
+// is purely about explaining *why* a whole state is gray instead of it reading as a bug.
+const LODES_YEAR_MIN = 2002, LODES_YEAR_MAX = 2023;
+function missingYearsPhrase(years) {
+  const start = years[0], end = years[years.length - 1];
+  if (start === LODES_YEAR_MIN) return `data starts in ${end + 1}`;
+  if (end === LODES_YEAR_MAX) return `not yet released past ${start - 1}`;
+  return `no data for ${start}${end > start ? '–' + end : ''}`;
+}
+function gapNoteFor(geoid, year) {
+  const entry = missingStateYears[geoid.slice(0, 2)];
+  if (!entry || !entry.years.includes(year)) return null;
+  return `No LODES data for ${entry.name} in ${year} (${missingYearsPhrase(entry.years)}).`;
+}
+function updateDataGapBanner(years) {
+  const hits = [];
+  for (const code in missingStateYears) {
+    const entry = missingStateYears[code];
+    const hitYears = years.filter(y => entry.years.includes(y));
+    if (hitYears.length) hits.push(`${entry.name} (${hitYears.join(', ')})`);
+  }
+  const el = document.getElementById('data-gap-warning');
+  if (!hits.length) { el.style.display = 'none'; return; }
+  el.innerHTML = `&#9888; LODES has not released data for: ${hits.join('; ')}. ` +
+    `Those states show gray, not zero commuters.`;
+  el.style.display = '';
+}
+
+function trNum(geoid) {
+  const n = parseInt(geoid.slice(5), 10) / 100;
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
+function tractLabel(geoid) {
+  const county = countyNames[geoid.slice(0, 5)] || geoid.slice(0, 2);
+  return `${county} — Tract ${trNum(geoid)}`;
+}
+// Federal-only has no dedicated file -- derive per-tract as (all jobs) minus
+// (federal excluded), element-wise across the [total, SI01, SI02, SI03] row.
+// Pre-2010, both fetches resolve to the same JT00-only file, so the diff is
+// zero everywhere -- correctly reading as "no data" via rowFor()'s all-zero check.
+function computeFedOnlyRows(totalRows, nofedRows) {
+  const n = totalRows.length;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = totalRows[i] || [0, 0, 0, 0];
+    const nf = nofedRows[i] || [0, 0, 0, 0];
+    out[i] = [0, 1, 2, 3].map(c => Math.max(0, (t[c] || 0) - (nf[c] || 0)));
+  }
+  return out;
+}
+async function fetchYear(year, fedMode) {
+  if (fedMode === 'only') {
+    const key = `${year}_fedonly`;
+    if (yearCache.has(key)) return yearCache.get(key);
+    const [totalData, nofedData] = await Promise.all([fetchYear(year, 'all'), fetchYear(year, 'exclude')]);
+    const data = computeFedOnlyRows(totalData, nofedData);
+    yearCache.set(key, data);
+    return data;
+  }
+  const noFed = fedMode === 'exclude';
+  const key = noFed ? `${year}_nofed` : `${year}`;
+  if (yearCache.has(key)) return yearCache.get(key);
+  const path = (noFed && year >= 2010) ? `data/national/totals_nofed_${year}.json` : `data/national/totals_${year}.json`;
+  const p = fetch(path).then(r => r.json());
+  yearCache.set(key, p);
+  const data = await p;
+  yearCache.set(key, data);
+  return data;
+}
+function rowFor(yearData, geoid) {
+  const idx = tractIndex.get(geoid);
+  if (idx == null || !yearData) return null;
+  const row = yearData[idx];
+  if (!row || (row[0] === 0 && row[1] === 0 && row[2] === 0 && row[3] === 0)) return null;
+  return row;
+}
+function valFrom(row, ind) {
+  if (!row) return null;
+  return ind === 'total' ? row[0] : row[IND_COL[ind]];
+}
+
+async function initTotalsMode() {
+  if (!totalsLoaded) {
+    document.getElementById('leg-note-tot').textContent = 'Loading nationwide data…';
+    const [censusResp, idsResp, countyResp, gapResp] = await Promise.all([
+      fetch('data/national/census_tracts_national.geojson').then(r => r.json()),
+      fetch('data/national/tract_ids.json').then(r => r.json()),
+      fetch('data/national/county_names.json').then(r => r.json()),
+      fetch('data/national/missing_state_years.json').then(r => r.ok ? r.json() : {}).catch(() => ({})),
+      fetchCbsaMeta() // needed for the metro filter dropdown regardless of which metric is active
+    ]);
+    natCensusData = censusResp;
+    tractIds = idsResp;
+    tractIds.forEach((id, i) => tractIndex.set(id, i));
+    countyNames = countyResp;
+    missingStateYears = gapResp;
+    totalsLoaded = true;
+    populateMetroFilterOptions();
+  }
+  map.addSource('tracts', { type: 'geojson', data: natCensusData, promoteId: 'GEOID' });
+  map.addLayer({ id: 'tracts-fill', type: 'fill', source: 'tracts', paint: { 'fill-color': '#e2e8f0', 'fill-opacity': 0.35 } });
+  map.addLayer({ id: 'tracts-line', type: 'line', source: 'tracts', paint: { 'line-color': '#94a3b8', 'line-width': 0.15 } });
+  attachInteractions();
+  raiseBoundaryLayers();
+  document.getElementById('totals-hint-loading').style.display = 'none';
+  document.getElementById('totals-hint-ready').style.display = '';
+  redraw();
+}
+
+let totalsSelectedId = null;
+
+function totalsClick(e) {
+  const geoid = e.features[0].properties.GEOID;
+  if (geoid === totalsSelectedId) totalsClearSelection();
+  else totalsApplySelection(geoid);
+}
+
+function totalsApplySelection(geoid) {
+  totalsSelectedId = geoid;
+  totalsUpdatePanel(geoid);
+}
+
+function totalsClearSelection() {
+  totalsSelectedId = null;
+  document.getElementById('totals-panel-hint').style.display = '';
+  document.getElementById('totals-panel-info').style.display = 'none';
+}
+
+function totalsUpdatePanel(geoid) {
+  document.getElementById('totals-panel-hint').style.display = 'none';
+  document.getElementById('totals-panel-info').style.display = 'block';
+  document.getElementById('totals-info-name').textContent = tractLabel(geoid);
+
+  let html = '';
+  if (subMode === 'single' && metricMode === 'pctile') {
+    const pv = pctValFrom(pctRowFor(curPctile, geoid), industry);
+    const metroName = cbsaNameFor(geoid);
+    const v = valFrom(rowFor(curSingle, geoid), industry);
+    if (metroName && pv != null) {
+      const share = metroShareFor(geoid, industry);
+      html = `<div class="stat-row"><span class="stat-label">Metro</span><span class="stat-val">${metroName}</span></div>` +
+        `<div class="stat-row"><span class="stat-label">Percentile within metro</span><span class="stat-val">${Math.round(pv)}th</span></div>` +
+        `<div class="stat-row"><span class="stat-label">${IND_LABELS[industry]}</span><span class="stat-val">${v != null ? v.toLocaleString() : '—'}</span></div>` +
+        `<div class="stat-row"><span class="stat-label">Share of metro workers</span><span class="stat-val">${share != null ? (share < 0.1 ? '<0.1' : share.toFixed(1)) + '%' : '—'}</span></div>`;
+    } else {
+      html = `<div class="stat-row"><span class="stat-label">${IND_LABELS[industry]}</span><span class="stat-val">No data</span></div>`;
+      if (!metroName) {
+        html += `<div class="dest-row-note">Not within a Census-defined metro area (CBSA).</div>`;
+      } else {
+        const note = gapNoteFor(geoid, yearSingle);
+        html += `<div class="dest-row-note">${note || 'No LODES data for this tract/year.'}</div>`;
+      }
+    }
+  } else if (subMode === 'single') {
+    const v = valFrom(rowFor(curSingle, geoid), industry);
+    html = `<div class="stat-row"><span class="stat-label">${IND_LABELS[industry]}</span>` +
+      `<span class="stat-val">${v != null ? v.toLocaleString() : 'No data'}</span></div>`;
+    if (v == null) {
+      const note = gapNoteFor(geoid, yearSingle);
+      if (note) html += `<div class="dest-row-note">${note}</div>`;
+    }
+  } else {
+    const a = valFrom(rowFor(curA, geoid), industry), b = valFrom(rowFor(curB, geoid), industry);
+    if (a != null && b != null) {
+      const d = b - a;
+      const p = a === 0 ? (b > 0 ? Infinity : 0) : (d / a * 100);
+      const sign = d >= 0 ? '+' : '';
+      html = `<div class="stat-row"><span class="stat-label">${yearA}</span><span class="stat-val">${a.toLocaleString()}</span></div>` +
+        `<div class="stat-row"><span class="stat-label">${yearB}</span><span class="stat-val">${b.toLocaleString()}</span></div>` +
+        `<div class="stat-row"><span class="stat-label">Change</span><span class="stat-val" style="color:${d>=0?'#15803d':'#b91c1c'}">${sign}${d.toLocaleString()} (${sign}${p===Infinity?'∞':p.toFixed(1)}%)</span></div>`;
+    } else {
+      html = `<div class="stat-row"><span class="stat-label">${IND_LABELS[industry]}</span><span class="stat-val">No data</span></div>`;
+      const notes = [a == null ? gapNoteFor(geoid, yearA) : null, b == null ? gapNoteFor(geoid, yearB) : null]
+        .filter(Boolean);
+      html += notes.map(n => `<div class="dest-row-note">${n}</div>`).join('');
+    }
+  }
+  document.getElementById('totals-info-stats').innerHTML = html;
+
+  renderTriSection(geoid, 'totals-tri-section', 'totals-tri-list');
+}
+
+document.getElementById('totals-reset-btn').addEventListener('click', totalsClearSelection);
+
+function computeBreaks(values, steps, scaleType, exponent) {
+  const v = values.filter(x => x != null && !isNaN(x)).sort((a,b) => a-b);
+  if (v.length === 0) return [0,1,2,3,4,5,6];
+  const qs = [0, 0.15, 0.3, 0.5, 0.7, 0.85, 0.95];
+
+  if (!scaleType || scaleType === 'quantile') {
+    return qs.map(q => {
+      const idx = Math.min(v.length - 1, Math.floor(q * (v.length - 1)));
+      return Math.round(v[idx]);
+    });
+  }
+
+  const min = v[0], max = v[v.length - 1];
+  if (max <= min) return qs.map(() => Math.round(min));
+
+  if (scaleType === 'log') {
+    const lmin = Math.log1p(min), lmax = Math.log1p(max);
+    return qs.map(q => Math.round(Math.expm1(lmin + q * (lmax - lmin))));
+  }
+  if (scaleType === 'power') {
+    const p = exponent || 2;
+    const pmin = Math.pow(min, p), pmax = Math.pow(max, p);
+    return qs.map(q => Math.round(Math.pow(pmin + q * (pmax - pmin), 1 / p)));
+  }
+  return qs.map(q => Math.round(min + q * (max - min)));
+}
+
+function scaleMagnitude(x, scaleType, exponent) {
+  if (x <= 0) return 0;
+  if (scaleType === 'log') return Math.log1p(x);
+  if (scaleType === 'power') return Math.pow(x, exponent || 2);
+  return x;
+}
+
+function computeMaxAbs(absDeltas, scaleType) {
+  if (scaleType === 'quantile') {
+    const sorted = absDeltas.slice().sort((a,b) => a-b);
+    if (sorted.length === 0) return 1;
+    const idx = Math.min(sorted.length - 1, Math.floor(0.9 * (sorted.length - 1)));
+    return Math.max(1, sorted[idx]);
+  }
+  return Math.max(1, ...absDeltas);
+}
+
+const SEQ_COLORS = ['#eef2ff','#c7d2fe','#a5b4fc','#818cf8','#6366f1','#4338ca','#312e81'];
+const PCTILE_COLORS = ['#ffffb2','#fed976','#feb24c','#fd8d3c','#fc4e2a','#e31a1c','#b10026'];
+const DIV_COLORS_NEG = ['#7f1d1d','#b91c1c','#ef4444','#fca5a5'];
+const DIV_COLORS_POS = ['#bfdbfe','#60a5fa','#2563eb','#1e3a8a'];
+
+// Single-year counterpart of compare mode's spansFedBoundary/#fed-warning check --
+// pre-2010 years never carry JT04, so a pre-2010 single-year total is on a different
+// basis than a 2010+ one unless Federal jobs is set to Exclude everywhere.
+function updateSingleFedNote() {
+  const el = document.getElementById('single-fed-note');
+  if (subMode !== 'single' || yearSingle >= 2010 || fedMode === 'exclude') {
+    el.style.display = 'none';
+    return;
+  }
+  el.innerHTML = (fedMode === 'only')
+    ? '&#9888; JT04 federal jobs don\'t exist in LODES before 2010 — "Only federal" shows no data for this year.'
+    : '&#9888; Federal jobs (JT04) aren\'t included in LODES before 2010. This total isn\'t on the same basis as a 2010+ year unless Federal jobs is set to "Exclude".';
+  el.style.display = '';
+}
+
+let redrawToken = 0;
+async function redraw() {
+  const token = ++redrawToken;
+  if (!map.getSource('tracts')) return;
+
+  updateSingleFedNote();
+  document.getElementById('leg-note-tot').textContent = 'Loading…';
+
+  if (subMode === 'single' && metricMode === 'pctile') {
+    await fetchCbsaMeta();
+    const pctileData = await fetchPctileYear(yearSingle, fedMode);
+    if (token !== redrawToken) return;
+    curSingle = await fetchYear(yearSingle, fedMode); // kept for the panel's raw-count line
+    curPctile = pctileData;
+    updateDataGapBanner([yearSingle]);
+
+    map.removeFeatureState({ source: 'tracts' });
+    const PCT_BREAKS = [0, 15, 30, 50, 70, 85, 95];
+    tractIds.forEach((g, i) => {
+      const v = pctValFrom(pctileData[i], industry);
+      if (v != null) map.setFeatureState({ source:'tracts', id:g }, { level: v, hasData: true });
+      if (metroFilter) map.setFeatureState({ source:'tracts', id:g }, { metroOk: cbsaByTract[i] === metroFilter ? 1 : 0 });
+    });
+    const expr = ['case',
+      ['!', ['coalesce', ['feature-state','hasData'], false]], '#e2e8f0',
+      ['==', ['coalesce', ['feature-state','metroOk'], 1], 0], '#f1f5f9',
+      ['step', ['feature-state','level'],
+        PCTILE_COLORS[0], PCT_BREAKS[1], PCTILE_COLORS[1], PCT_BREAKS[2], PCTILE_COLORS[2], PCT_BREAKS[3], PCTILE_COLORS[3],
+        PCT_BREAKS[4], PCTILE_COLORS[4], PCT_BREAKS[5], PCTILE_COLORS[5], PCT_BREAKS[6], PCTILE_COLORS[6]]];
+    map.setPaintProperty('tracts-fill', 'fill-color', expr);
+    map.setPaintProperty('tracts-fill', 'fill-opacity',
+      ['case',
+        ['!', ['coalesce', ['feature-state','hasData'], false]], 0.15,
+        ['==', ['coalesce', ['feature-state','metroOk'], 1], 0], 0.07,
+        0.35]);
+
+    // Precompute each metro's total (for this year+industry) once, so the
+    // hover/click "% of metro workers" stat is an O(1) lookup instead of a
+    // per-event scan over 84k tracts.
+    curMetroTotals = new Map();
+    tractIds.forEach((g, i) => {
+      const cid = cbsaByTract[i];
+      if (cid == null) return;
+      const v = valFrom(rowFor(curSingle, g), industry);
+      if (v == null) return;
+      curMetroTotals.set(cid, (curMetroTotals.get(cid) || 0) + v);
+    });
+
+    document.getElementById('leg-title-tot').textContent = `Percentile of workers within metro, ${yearSingle} (${IND_LABELS[industry]})`;
+    document.getElementById('leg-strip-tot').innerHTML = PCTILE_COLORS.map(c => `<span style="background:${c}"></span>`).join('');
+    document.getElementById('leg-ticks-tot').innerHTML = PCT_BREAKS.map(b => `<span>${b}</span>`).join('');
+    document.getElementById('leg-note-tot').textContent =
+      `LODES ${yearSingle}${fedMode === 'exclude' ? ' · federal jobs excluded' : fedMode === 'only' ? ' · federal jobs only' : ''} · rank among tracts in the same 2020 metro (CBSA) · non-metro tracts gray`;
+
+  } else if (subMode === 'single') {
+    const yearData = await fetchYear(yearSingle, fedMode);
+    if (token !== redrawToken) return;
+    curSingle = yearData;
+    updateDataGapBanner([yearSingle]);
+
+    map.removeFeatureState({ source: 'tracts' });
+    const values = tractIds.map(g => valFrom(rowFor(yearData, g), industry));
+    const breaks = computeBreaks(values, 7, colorScale, colorExponent);
+    tractIds.forEach((g, i) => {
+      const v = values[i];
+      if (v != null) map.setFeatureState({ source:'tracts', id:g }, { level: v, hasData: true });
+      if (metroFilter) map.setFeatureState({ source:'tracts', id:g }, { metroOk: cbsaByTract && cbsaByTract[i] === metroFilter ? 1 : 0 });
+    });
+    const expr = ['case',
+      ['!', ['coalesce', ['feature-state','hasData'], false]], '#e2e8f0',
+      ['==', ['coalesce', ['feature-state','metroOk'], 1], 0], '#f1f5f9',
+      ['step', ['feature-state','level'],
+        SEQ_COLORS[0], breaks[1], SEQ_COLORS[1], breaks[2], SEQ_COLORS[2], breaks[3], SEQ_COLORS[3],
+        breaks[4], SEQ_COLORS[4], breaks[5], SEQ_COLORS[5], breaks[6], SEQ_COLORS[6]]];
+    map.setPaintProperty('tracts-fill', 'fill-color', expr);
+    map.setPaintProperty('tracts-fill', 'fill-opacity',
+      ['case',
+        ['!', ['coalesce', ['feature-state','hasData'], false]], 0.15,
+        ['==', ['coalesce', ['feature-state','metroOk'], 1], 0], 0.07,
+        0.35]);
+
+    document.getElementById('leg-title-tot').textContent = `Commuters into tract, ${yearSingle} (${IND_LABELS[industry]})`;
+    document.getElementById('leg-strip-tot').innerHTML = SEQ_COLORS.map(c => `<span style="background:${c}"></span>`).join('');
+    document.getElementById('leg-ticks-tot').innerHTML = breaks.map(b => `<span>${b.toLocaleString()}</span>`).join('');
+    document.getElementById('leg-note-tot').textContent =
+      `LODES ${yearSingle} · ${fedMode === 'exclude' ? 'JT00 only (federal excluded)' : fedMode === 'only' ? `JT04 federal only${yearSingle<2010?' (no data pre-2010)':''}` : `JT00${yearSingle>=2010?' + JT04 federal':''}`} · nationwide` +
+      (colorScale !== 'quantile' ? ` · ${colorScale} scale` : '');
+
+  } else {
+    const spansFedBoundary = fedMode !== 'exclude' && Math.min(yearA, yearB) < 2010 && Math.max(yearA, yearB) >= 2010;
+    document.getElementById('fed-warning').style.display = spansFedBoundary ? '' : 'none';
+
+    const [dataA, dataB] = await Promise.all([fetchYear(yearA, fedMode), fetchYear(yearB, fedMode)]);
+    if (token !== redrawToken) return;
+    curA = dataA; curB = dataB;
+    updateDataGapBanner([yearA, yearB]);
+
+    map.removeFeatureState({ source: 'tracts' });
+    const deltas = [], pcts = [];
+    tractIds.forEach(g => {
+      const a = valFrom(rowFor(dataA, g), industry), b = valFrom(rowFor(dataB, g), industry);
+      if (a == null || b == null) { deltas.push(null); pcts.push(null); return; }
+      deltas.push(b - a);
+      pcts.push(a === 0 ? (b > 0 ? Infinity : 0) : (b - a) / a * 100);
+    });
+
+    const absDeltas = deltas.filter(d => d != null).map(Math.abs);
+    const maxAbs = computeMaxAbs(absDeltas, colorScale);
+    const scaledMaxAbs = scaleMagnitude(maxAbs, colorScale, colorExponent);
+
+    const absDir = document.getElementById('crit-abs-dir').value;
+    const absVal = parseFloat(document.getElementById('crit-abs-val').value) || 0;
+    const absAbs = document.getElementById('crit-abs-absval').checked;
+    const pctDir = document.getElementById('crit-pct-dir').value;
+    const pctVal = parseFloat(document.getElementById('crit-pct-val').value) || 0;
+    const pctAbs = document.getElementById('crit-pct-absval').checked;
+    const critLogic = document.getElementById('crit-logic').value;
+
+    function passes(d, p) {
+      if (d == null) return false;
+      const dTest = absAbs ? Math.abs(d) : d;
+      const pTest = pctAbs ? Math.abs(p) : p;
+      const okAbs = absDir === '>' ? dTest > absVal : dTest < absVal;
+      const okPct = pctDir === '>' ? pTest > pctVal : pTest < pctVal;
+      return critLogic === 'OR' ? (okAbs || okPct) : (okAbs && okPct);
+    }
+
+    // MapLibre's feature-state store silently drops whichever property lands 4th in a
+    // single setFeatureState() call once tens of thousands of tracts are involved --
+    // confirmed by direct instrumentation: with {hasData, delta, pctChange, X} the 4th
+    // key X dropped for ~98% of tracts regardless of its name (tried "passes",
+    // "critPass", "passOk"), while the exact same X survived 100% of the time when
+    // reordered to position 1-3, or issued as its own separate setFeatureState() call.
+    // Fix: never put more than 3 properties in one setFeatureState() call -- the pass/
+    // fail flag goes out in its own call, below.
+    let nPass = 0, nData = 0;
+    tractIds.forEach((g, i) => {
+      const d = deltas[i], p = pcts[i];
+      if (d == null) return;
+      nData++;
+      const ok = !criteriaOn || passes(d, p);
+      if (ok && criteriaOn) nPass++;
+      const scaledDelta = Math.sign(d) * scaleMagnitude(Math.abs(d), colorScale, colorExponent);
+      map.setFeatureState({ source:'tracts', id:g },
+        { hasData:true, delta:scaledDelta, pctChange: (p===Infinity?9999:p) });
+      map.setFeatureState({ source:'tracts', id:g },
+        { passOk: (criteriaOn ? (ok ? 1 : 0) : 1),
+          metroOk: (!metroFilter || (cbsaByTract && cbsaByTract[i] === metroFilter)) ? 1 : 0 });
+    });
+
+    const expr = ['case',
+      ['!', ['coalesce', ['feature-state','hasData'], false]], '#e2e8f0',
+      ['==', ['coalesce', ['feature-state','passOk'], 1], 0], '#f1f5f9',
+      ['==', ['coalesce', ['feature-state','metroOk'], 1], 0], '#f1f5f9',
+      ['>=', ['feature-state','delta'], 0],
+        ['interpolate', ['linear'], ['feature-state','delta'], 0, DIV_COLORS_POS[0], scaledMaxAbs, DIV_COLORS_POS[3]],
+        ['interpolate', ['linear'], ['feature-state','delta'], -scaledMaxAbs, DIV_COLORS_NEG[0], 0, DIV_COLORS_NEG[3]]
+    ];
+    map.setPaintProperty('tracts-fill', 'fill-color', expr);
+    map.setPaintProperty('tracts-fill', 'fill-opacity',
+      ['case',
+        ['!', ['coalesce', ['feature-state','hasData'], false]], 0.24,
+        ['==', ['coalesce', ['feature-state','passOk'], 1], 0], 0.14,
+        ['==', ['coalesce', ['feature-state','metroOk'], 1], 0], 0.10,
+        0.60]);
+
+    document.getElementById('leg-title-tot').textContent =
+      `Change in commuters, ${yearA} → ${yearB} (${IND_LABELS[industry]})`;
+    document.getElementById('leg-strip-tot').innerHTML =
+      [DIV_COLORS_NEG[0], DIV_COLORS_NEG[2], '#f8fafc', DIV_COLORS_POS[2], DIV_COLORS_POS[3]]
+        .map(c => `<span style="background:${c}"></span>`).join('');
+    document.getElementById('leg-ticks-tot').innerHTML =
+      [`-${Math.round(maxAbs).toLocaleString()}`, '', '0', '', `+${Math.round(maxAbs).toLocaleString()}`]
+        .map(t => `<span>${t}</span>`).join('');
+    document.getElementById('leg-note-tot').textContent =
+      (criteriaOn
+        ? `${nPass.toLocaleString()} of ${nData.toLocaleString()} tracts meet criteria (gray = filtered out)`
+        : `LODES ${yearA} vs ${yearB} · ${fedMode === 'exclude' ? 'JT00 only (federal excluded)' : fedMode === 'only' ? 'JT04 federal only' : `JT00${(yearA>=2010&&yearB>=2010)?' + JT04':''}`} · nationwide`) +
+      (colorScale !== 'quantile' ? ` · ${colorScale} scale` : '');
+
+    document.getElementById('criteria-summary').textContent = criteriaOn
+      ? `${nPass.toLocaleString()} tracts pass: ${absAbs ? '|change|' : 'change'} ${absDir} ${absVal} commuters ${critLogic} ${pctAbs ? '|change|' : 'change'} ${pctDir} ${pctVal}%`
+      : '';
+  }
+  if (metroFilter) {
+    const el = document.getElementById('leg-note-tot');
+    el.textContent += ` · filtered to ${cbsaNames[metroFilter] || metroFilter} (other metros dimmed)`;
+  }
+  if (totalsSelectedId) totalsUpdatePanel(totalsSelectedId);
+}
+
+function totalsMouseMove(e) {
+  const f = e.features[0];
+  const geoid = f.properties.GEOID;
+  let html = `<strong>${tractLabel(geoid)}</strong>`;
+
+  if (subMode === 'single' && metricMode === 'pctile') {
+    const pv = pctValFrom(pctRowFor(curPctile, geoid), industry);
+    const metroName = cbsaNameFor(geoid);
+    const v = valFrom(rowFor(curSingle, geoid), industry);
+    const share = metroShareFor(geoid, industry);
+    html += (metroName && pv != null)
+      ? `<br><span class="tt-line">${Math.round(pv)}th percentile</span> of ${metroName}` +
+        `<br>${v.toLocaleString()} ${IND_LABELS[industry]}` +
+        (share != null ? ` &middot; ${share < 0.1 ? '<0.1' : share.toFixed(1)}% of metro workers` : '')
+      : `<br><em style="color:#94a3b8">${metroName ? 'No data' : 'Not in a metro area'}</em>`;
+  } else if (subMode === 'single') {
+    const v = valFrom(rowFor(curSingle, geoid), industry);
+    html += v != null
+      ? `<br><span class="tt-line">${v.toLocaleString()} commuters (${IND_LABELS[industry]})</span>`
+      : `<br><em style="color:#94a3b8">No data</em>`;
+  } else {
+    const a = valFrom(rowFor(curA, geoid), industry), b = valFrom(rowFor(curB, geoid), industry);
+    if (a != null && b != null) {
+      const d = b - a;
+      const p = a === 0 ? (b > 0 ? Infinity : 0) : (d / a * 100);
+      const sign = d >= 0 ? '+' : '';
+      const cls = d >= 0 ? 'tt-up' : 'tt-down';
+      html += `<br>${yearA}: ${a.toLocaleString()} &rarr; ${yearB}: ${b.toLocaleString()}`;
+      html += `<br><span class="${cls}">${sign}${d.toLocaleString()} (${sign}${p===Infinity?'∞':p.toFixed(1)}%)</span>`;
+    } else {
+      html += `<br><em style="color:#94a3b8">No data</em>`;
+    }
+  }
+  tooltip.innerHTML = html;
+  tooltip.style.display = 'block';
+  tooltip.style.left = (e.point.x + 13) + 'px';
+  tooltip.style.top  = (e.point.y - 10) + 'px';
+  map.getCanvas().style.cursor = 'pointer';
+}
+
+document.querySelectorAll('input[name="submode"]').forEach(r => r.addEventListener('change', () => {
+  subMode = r.value;
+  document.getElementById('btn-single').classList.toggle('active', subMode === 'single');
+  document.getElementById('btn-compare').classList.toggle('active', subMode === 'compare');
+  document.getElementById('single-controls').style.display = subMode === 'single' ? '' : 'none';
+  document.getElementById('compare-controls').style.display = subMode === 'compare' ? '' : 'none';
+  // "Percentile within metro" is a single-year snapshot metric -- doesn't apply to
+  // a two-year delta, so it's only offered (and only affects the color scale) here.
+  document.getElementById('metric-section').style.display = subMode === 'single' ? '' : 'none';
+  document.getElementById('colorscale-section').style.display =
+    (subMode === 'single' && metricMode === 'pctile') ? 'none' : '';
+  redraw();
+}));
+
+document.querySelectorAll('input[name="metric"]').forEach(r => r.addEventListener('change', () => {
+  metricMode = r.value;
+  document.getElementById('btn-metric-raw').classList.toggle('active', metricMode === 'raw');
+  document.getElementById('btn-metric-pctile').classList.toggle('active', metricMode === 'pctile');
+  document.getElementById('metric-note').style.display = metricMode === 'pctile' ? 'block' : 'none';
+  document.getElementById('colorscale-section').style.display = metricMode === 'pctile' ? 'none' : '';
+  redraw();
+}));
+
+document.querySelectorAll('input[name="ind"]').forEach(r => r.addEventListener('change', () => {
+  industry = r.value;
+  document.querySelectorAll('.ind-btn').forEach(b => b.classList.toggle('active', b.dataset.ind === industry));
+  redraw();
+}));
+
+const yearSingleEl = document.getElementById('year-single');
+yearSingleEl.addEventListener('input', () => {
+  yearSingle = parseInt(yearSingleEl.value);
+  document.getElementById('year-single-val').textContent = yearSingle;
+  redraw();
+});
+const yearAEl = document.getElementById('year-a');
+const yearBEl = document.getElementById('year-b');
+yearAEl.addEventListener('input', () => {
+  yearA = parseInt(yearAEl.value);
+  document.getElementById('year-a-val').textContent = yearA;
+  redraw();
+});
+yearBEl.addEventListener('input', () => {
+  yearB = parseInt(yearBEl.value);
+  document.getElementById('year-b-val').textContent = yearB;
+  redraw();
+});
+document.getElementById('criteria-toggle').addEventListener('change', e => {
+  criteriaOn = e.target.checked;
+  document.getElementById('criteria-body').style.display = criteriaOn ? 'block' : 'none';
+  redraw();
+});
+['crit-abs-dir','crit-abs-val','crit-pct-dir','crit-pct-val','crit-abs-absval','crit-pct-absval','crit-logic'].forEach(id => {
+  document.getElementById(id).addEventListener('input', redraw);
+  document.getElementById(id).addEventListener('change', redraw);
+});
+
+document.getElementById('scale-select').addEventListener('change', e => {
+  colorScale = e.target.value;
+  document.getElementById('power-exp-row').style.display = colorScale === 'power' ? 'flex' : 'none';
+  document.getElementById('power-exp-note').style.display = colorScale === 'power' ? 'block' : 'none';
+  redraw();
+});
+const powerExpEl = document.getElementById('power-exp');
+powerExpEl.addEventListener('input', () => {
+  colorExponent = parseFloat(powerExpEl.value);
+  document.getElementById('power-exp-val').textContent = colorExponent.toFixed(1);
+  redraw();
+});
+
+// ══════════════════════════════════════════════════════════════════════════
+// Startup
+// ══════════════════════════════════════════════════════════════════════════
+function setupInitial() {
+  if (window.__totalsInitDone) return;
+  window.__totalsInitDone = true;
+  initTotalsMode();
+  if (document.getElementById('toggle-county-lines').checked) setCountyLinesVisible(true);
+  if (document.getElementById('toggle-place-lines').checked) setPlaceLinesVisible(true);
+  if (document.getElementById('toggle-metro-lines').checked) setMetroLinesVisible(true);
+}
+map.once('load', setupInitial);
+map.once('style.load', setupInitial);
+if (map.isStyleLoaded()) setupInitial();
+</script>
+</body>
+</html>
